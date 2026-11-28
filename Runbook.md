@@ -1,0 +1,218 @@
+What to check and what to do when Relay misbehaves. One entry per symptom: what you see, what to check, what to do. It doubles as the recovery notes for the demo.
+
+**Status: checked against the built system.** On 2026-11-27 every command and query here was run once against core `docker compose up` at commit `2df30f0`, except the ones marked otherwise: the Prism entry (add-on not built), `pg_terminate_backend` and the disk-full and restart actions, which need the failure first. The backup and restore drill below was run end to end. Every command assumes the core compose stack.
+
+## Before you start
+
+| Need | Command |
+|---|---|
+| `RELAY_DEMO_TOKEN` and the rest of `.env` in this shell | `set -a; . ./.env; set +a` (as in the README quick start). The token commands below need it |
+| A SQL prompt | `docker compose exec postgres psql -U relay relay` |
+| Is the api up, and can it reach Postgres? | `curl -s localhost:8080/health` (liveness), `curl -s localhost:8080/ready` (readiness) |
+| Worker and api metrics | `docker compose exec worker node -e "fetch('http://127.0.0.1:9464/metrics').then(r => r.text()).then(console.log)"`, and the same with `api` and port 9465. The metrics port isn't published to the host and the slim images have no `curl` (SAD section 11 and 13.1.6), so this runs Node's own `fetch` inside the container. Compose doesn't set `WORKER_METRICS_PORT` or `API_METRICS_PORT`, so the processes use the defaults 9464 and 9465 (SAD section 13). With two workers, add `--index 2` for the second |
+| Logs for one run | `docker compose logs api worker \| grep '"trace_id":"<trace_id>"'`. Get the `trace_id` from `SELECT trace_id FROM runs WHERE id = '<run_id>'` |
+| A run's trace | `curl -s -H "Authorization: Bearer $RELAY_DEMO_TOKEN" localhost:8080/runs/<run_id>` |
+| The mock world ledger | `curl -s localhost:9210/admin/ledger` |
+| Who holds what in Postgres | `SELECT application_name, state, xact_start, wait_event_type, left(query, 60) FROM pg_stat_activity WHERE datname = 'relay';` (`relay-api`, `relay-worker:<host>:<pid>:<random>`, SAD 13.1.2) |
+
+Capture before you change anything: the `run_id`s, their logs, `GET /runs/{id}` and the ledger. The incident steps and the postmortem template are in [PLAYBOOK.md section 15](https://github.com/geopjinfo/relay-capstone/blob/main/docs/PLAYBOOK.md#15-incidents-and-postmortems).
+
+## Runs stuck in `running`
+
+**You see.** A run shows `running` for minutes, and its trace isn't growing.
+
+**Check.**
+1. What its job is doing:
+   ```sql
+   SELECT j.state, j.run_at, j.lease_owner, j.lease_expires_at, j.lease_version, j.last_error, r.reclaim_count
+   FROM jobs j JOIN runs r ON r.id = j.run_id WHERE j.run_id = '<run_id>';
+   ```
+2. Its open step: `SELECT step_seq, node_id, status, attempt, next_attempt_at, resume_at FROM steps WHERE run_id = '<run_id>' AND status IN ('dispatching', 'retry_wait', 'waiting');`
+3. Is any worker running? `docker compose ps worker`.
+
+**Act.**
+- If the job is `ready` with `run_at` in the future, then it's a delay or a retry wait, and it's working as designed: it runs at `run_at`.
+- If the job is `ready` and due but nothing claims it, then no worker is running or polling. Start one: `docker compose up -d worker`.
+- If the job is `leased` and `lease_expires_at` has passed, then the worker died; the next poll of any worker reclaims it. If none does within one poll interval, check the worker is up.
+- If `jobs.last_error` is set, then the worker hit a bug on this run (poison-run rule, SAD 9g). Read the error, open a `fix/` task, and leave the run: the reclaim cap ends it `failed` with that error.
+- To stop it now: `POST /runs/<run_id>/cancel`. A leased run gets 202 and ends at the next checkpoint.
+
+## Lease churn (reclaim storm)
+
+**You see.** `relay_lease_reclaims_total` climbing (more than 3 in 10 minutes), or worker logs full of `lease lost` warnings.
+
+**Check.**
+1. Which runs: `SELECT id, reclaim_count, status FROM runs WHERE reclaim_count > 0 ORDER BY reclaim_count DESC LIMIT 20;`
+2. Whether workers are restarting: `docker compose ps worker` and the container's restart count.
+3. Heartbeat health: worker logs for heartbeat errors; `pg_stat_activity` for long waits from `relay-worker:*`.
+4. Lease numbers: `WORKER_HEARTBEAT_MS` must be under half of `WORKER_LEASE_MS` (config refuses otherwise).
+
+**Act.**
+- If one run keeps coming back, then it's probably killing its worker or throwing in it. The reclaim cap ends it after 10. Capture its logs first.
+- If every run churns, then the heartbeat isn't landing: the database is slow or the worker is starved (laptop sleep, CPU). Fix that before touching lease numbers.
+- If the worker container keeps restarting, then read the first error in `docker compose logs worker`; a config error names the variable.
+
+## Queue backlog
+
+**You see.** `relay_queue_depth{state="ready"}` rising, or `relay_step_schedule_to_start_seconds` p95 over 5 s.
+
+**Check.**
+1. Due work: `SELECT count(*) FROM jobs WHERE state = 'ready' AND run_at <= now();`
+2. Held work: `SELECT lease_owner, count(*) FROM jobs WHERE state = 'leased' GROUP BY 1;`
+3. The pool gauge `relay_db_pool_connections{state="waiting"}`.
+
+**Act.**
+- If `waiting` is 0 and every worker is busy, then add workers or raise `WORKER_CONCURRENCY`, and check the connection budget first (SAD 13.1.5).
+- If `waiting` is above 0, then the pool or the database is the limit, not the worker count. See "Database connections exhausted".
+- If the backlog is a flood of webhook runs from one caller, then that's the open admission-control gap (SAD 13.1.4). Cancel the unwanted runs; the `/hooks` rate limit is a proposal.
+
+## Mock world down
+
+**You see.** Steps failing or in `retry_wait`; `relay_step_attempt_failures_total{class="transient"}` rising; `upstream_network` or `upstream_http` in step errors.
+
+**Check.**
+1. `curl -s localhost:9210/health`.
+2. Failure injection left on: `curl -s localhost:9210/admin/config`. Look for `mode: down`, a `fail_rate` or `latency_ms`.
+
+**Act.**
+- If the config shows injection, then reset it: `curl -X POST localhost:9210/admin/config -H 'Content-Type: application/json' -d '{"mode": "ok", "fail_rate": 0, "latency_ms": 0}'`, the reset values `pack/scripts/mock_world.py` documents.
+- If the process is down, then `docker compose up -d mock-world`. Runs in `retry_wait` continue on their own at `next_attempt_at`, with the same keys. The new process starts with an empty key cache and ledger (SAD 9c, "Mock world state"), so a call that landed before the stop executes again on its re-send, and the duplication check can't see the first one. Any drill or verification result from before the restart is void: note it, `POST /admin/reset`, and run the drill again. To simulate an outage, use `mode: down`; never stop the process mid-drill. With the loopback forwarder in the worker (D-016, SAD section 13, deployment view), the worker needs no restart: the forwarder reconnects on the next call.
+- If runs already ended `failed` because retries ran out, then they stay failed. Trigger new runs; a failed run isn't retried automatically.
+- Don't `POST /admin/reset` mid-drill: it clears the key cache, so a re-send after it executes again instead of replaying.
+
+## Postgres down
+
+**You see.** The api returns 503 `database_unavailable`; `/ready` returns 503; the worker logs connection errors and backs off.
+
+**Check.** `docker compose ps postgres` and `docker compose logs postgres`.
+
+**Act.**
+- `docker compose up -d postgres`. Nothing in memory is lost: every committed checkpoint is in the volume, and api and worker reconnect.
+- If the volume is damaged, then restore from the last dump. See "Backup and restore" below.
+
+## Database connections exhausted
+
+**You see.** Requests slow then 503; `relay_db_pool_connections{state="waiting"}` above 0; Postgres logs `too many connections`.
+
+**Check.**
+1. `SELECT application_name, state, count(*) FROM pg_stat_activity WHERE datname = 'relay' GROUP BY 1, 2 ORDER BY 3 DESC;`
+2. Long or idle transactions: `SELECT pid, application_name, state, now() - xact_start AS age FROM pg_stat_activity WHERE state LIKE 'idle in transaction%' ORDER BY age DESC;`
+3. The budget: api pools plus workers × (`WORKER_CONCURRENCY` + 1) plus `migrate` must stay under `max_connections` minus reserved (SAD 13.1.5).
+
+**Act.**
+- If one process holds most connections, then that's its pool size or a leak; restart it and file a `fix/` task with the counts.
+- If sessions sit `idle in transaction`, then `idle_in_transaction_session_timeout` ends them after `DATABASE_IDLE_TX_TIMEOUT_MS` (15 s by default; both pools set it). To end one sooner, use `SELECT pg_terminate_backend(<pid>);`. Its transaction rolls back, and a worker's checkpoint is retried by the next claim.
+- If the budget is simply over, then lower `DATABASE_POOL_MAX` or the worker count before raising `max_connections`.
+
+## Approvals piling up
+
+**You see.** The console's approvals page keeps growing (`relay_approvals_pending` would show it, but it's a proposed addition, not in the base metric list, SAD section 12).
+
+**Check.**
+1. `SELECT a.id, a.run_id, a.node_id, a.created_at FROM approvals a WHERE a.status = 'pending' ORDER BY a.created_at;`
+2. Whether a run is looping through a gate: `SELECT run_id, count(*) FROM approvals GROUP BY 1 HAVING count(*) > 1 ORDER BY 2 DESC;`
+
+**Act.**
+- If they're real decisions, then decide them in the console or with `POST /approvals/<id>/approve` or `/reject`. A double click is safe: the second gets 409.
+- If one run loops through its gate, then cancel it with `POST /runs/<run_id>/cancel`. Its pending approval goes `closed`, not `rejected`.
+- Never `UPDATE approvals` by hand. Only the decision API sets `approved` or `rejected` (D-006); a hand-edited row is a gate bypass.
+
+## Prism budget exhausted (add-on)
+
+Applies only with `AI_PROVIDER=prism` and `--profile addons`.
+
+**You see.** `ai` steps fail at once with a permanent 4xx from the gateway, the budget-exhausted code in the step error, and no retry (a 4xx is permanent, SAD section 6).
+
+**Check.**
+1. The step's `attempts`: the `x-prism-*` headers copied into `meta` show the key, alias and spend.
+2. Prism-lite's usage row for the key and month, in its own schema ([addons.md section 3](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/addons.md#3-prism-lite-gateway-req-120)).
+3. Held reservations that never settled: rows past `expires_at` that the sweeper hasn't released.
+
+**Act.**
+- If spend reached the budget, then it's working as designed. Raise the key's monthly budget in Prism-lite's config, or switch back to `AI_PROVIDER=mock` or `direct`. Failed runs stay failed; trigger new ones.
+- If spend is low but holds are high, then reservations leaked. Check the sweeper is running; it releases holds past `expires_at`.
+
+## Runs failing
+
+Alert "Runs failing" (SAD section 12): `failed` over 20% of `relay_runs_ended_total` in 15 minutes.
+
+**You see.** Many runs ending `failed`; the console's run list mostly red.
+
+**Check.**
+1. Which codes: `SELECT error->>'code' AS code, count(*) FROM runs WHERE status = 'failed' AND finished_at > now() - interval '15 minutes' GROUP BY 1 ORDER BY 2 DESC;`
+2. Which workflows: the same query grouped by `workflow_id`.
+3. One example trace: `GET /runs/<run_id>` and the failing step's `error` and `attempts`.
+
+**Act.**
+- If the code is `upstream_timeout`, `upstream_network` or `upstream_http`, then an upstream is down or injected. See "Mock world down", or "AI steps failing" for `ai` steps.
+- If it's `ai_output_invalid`, then see "AI steps failing".
+- If it's `max_steps_exceeded`, then a definition loops. Expected for `wf_runaway`; for any other workflow, read its definition and fix the loop.
+- If it's `max_reclaims_exceeded`, then it's a poison run (SAD 9g). See "Runs stuck in `running`" and file a `fix/` task with `jobs.last_error`.
+- If it's `template_unresolved` or `response_too_large`, then a definition and its upstream disagree. These are permanent; fix the definition, then trigger new runs.
+- Failed runs stay failed. Trigger new ones after the cause is fixed.
+
+## AI steps failing
+
+Covers the alert "Model output breaking" (SAD section 12). That alert reads `relay_ai_schema_failures_total`, a proposed addition; until it exists, watch `relay_step_attempt_failures_total{node_type="ai"}` from the base list.
+
+**You see.** `ai` steps ending `failed` with `ai_output_invalid` (schema failures), or with `upstream_*` codes (provider down, refusing or rate limiting).
+
+**Check.**
+1. The step's `attempts` in `GET /runs/<run_id>`: the raw model reply, `finish_reason`, `model_returned` and the Ajv errors for each call.
+2. Which provider is configured: `AI_PROVIDER`, `AI_BASE_URL` and `AI_MODEL` in the worker's env (`docker compose exec worker env | grep -E '^AI_(PROVIDER|BASE_URL|MODEL)='`, which leaves `AI_API_KEY` out on purpose).
+3. With `AI_PROVIDER=mock`: `curl -s localhost:9001/health` and `curl -s localhost:9001/admin/config` for `mode`, `fail_rate` or `latency_ms`.
+4. Failed `ai` attempts: `relay_step_attempt_failures_total{node_type="ai"}` on the worker's metrics port. Which call of an attempt failed validation is in the step's `attempts` (check 1).
+
+**Act.**
+- If every attempt is `ai_output_invalid` with prose replies, then the model isn't following the schema. With the mock LLM that is expected (it answers in prose, SAD 9e). With a real model, check `finish_reason`: `length` means `AI_MAX_TOKENS` is too low; otherwise a model or `PROMPT_VERSION` change caused it, so rerun the eval (EXPERIMENTS.md E-007) before changing anything.
+- If the step error is a 401 or 404 from the provider, then the key or model id is wrong (`.env.example` defaults, SAD 9e). Fix the env and restart the worker. These are permanent, so the failed runs stay failed.
+- If the errors are 5xx, 429 or timeouts, then the provider is down or rate limiting. Steps retry with backoff on their own. For the mock: reset it with `curl -X POST localhost:9001/admin/config -H 'Content-Type: application/json' -d '{"mode": "ok", "fail_rate": 0, "latency_ms": 0}'`. For a real provider on demo day, switch to the fallback in [DEMO.md](Demo#fallback-when-the-real-model-fails).
+- Never loosen an `output_schema` to make a failure go away; the schema is the control (D-007).
+
+## Postgres disk full
+
+**You see.** Postgres logs `No space left on device` or `could not extend file`; writes fail, so the api returns 500 or 503 and checkpoints fail; Postgres may stop.
+
+**Check.**
+1. `docker system df` and `df -h` on the host (Docker Desktop: the VM disk size in its settings).
+2. Inside the container: `docker compose exec postgres df -h /var/lib/postgresql/data`.
+3. What grew: `SELECT relname, pg_size_pretty(pg_total_relation_size(relid)) FROM pg_statio_user_tables ORDER BY pg_total_relation_size(relid) DESC LIMIT 10;`, and the container logs under Docker's data directory if log rotation isn't set (SAD section 13, compose baseline).
+
+**Act.**
+- Free space outside Postgres first: `docker image prune`, `docker builder prune`, and old dumps in `backups/` beyond the three kept (SAD section 7).
+- Never delete files inside the `pgdata` volume by hand, including `pg_wal`. That corrupts the database.
+- Then `docker compose restart postgres` if it stopped. Committed checkpoints are safe; runs resume.
+- If the data itself is the problem, then the deferred purge is the long-term fix (SAD 13.1.5). For the demo database, `docker compose down -v` after a dump is acceptable.
+
+## `jobs` table bloat
+
+**You see.** The claim query slowing down over a long session; `jobs` much larger on disk than its row count suggests.
+
+**Check.**
+```sql
+SELECT relname, n_live_tup, n_dead_tup, last_autovacuum, autovacuum_count
+FROM pg_stat_user_tables WHERE relname IN ('jobs', 'steps', 'runs');
+```
+
+**Act.**
+- Every heartbeat leaves a dead tuple in `jobs` (SAD 13.1.5), so some churn is normal. If `n_dead_tup` stays above ten times `n_live_tup` on `jobs` after autovacuum has run, then that's the trigger for the deferred vacuum tuning. Record the numbers in a `fix/` task.
+- Right now, `VACUUM (VERBOSE) jobs;` is safe while the system runs. Don't run `VACUUM FULL` on a live stack: it locks the table and blocks every claim and heartbeat.
+
+## Cancel or reset
+
+- **Cancel one run:** `POST /runs/<run_id>/cancel`. 200 if it wasn't leased, 202 if a worker holds it, 409 if it already ended.
+- **Clear the mock world between drills:** `curl -X POST localhost:9210/admin/reset`. Only between runs, never during one.
+- **Start the database over (local only):** `docker compose down -v` deletes the `pgdata` volume; then `docker compose up -d --wait`, whose one-shot `migrate` service applies the migrations and inserts the seeds. Run ids are random, so new runs never reuse an old id.
+- **Roll back a release:** the steps in [SAD.md 13.1.6](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#1316-deployment-and-release).
+
+## Backup and restore
+
+The dump is the only backup (SAD section 7, Data governance). Keep dumps outside the repo checkout and outside the volume.
+
+1. Dump: `docker compose exec -T postgres pg_dump -U relay -Fc relay > <backup dir>/relay-$(date -u +%Y%m%dT%H%M%SZ).dump`.
+2. Start Postgres alone on a fresh volume: `docker compose down -v`, then `docker compose up -d --wait postgres`. Only Postgres, because the `migrate` service would create the tables first and the restore would then conflict.
+3. Restore with no `--clean`, since a fresh database has nothing to drop: `docker compose exec -T postgres pg_restore -U relay --no-owner -d relay < <backup dir>/relay-<timestamp>.dump`. Restoring over a database that still has tables needs `--clean --if-exists`.
+4. Start the rest: `docker compose up -d --wait`. `migrate` finds the migrations applied and the seeds present, and changes nothing.
+5. `curl -X POST localhost:9210/admin/reset`, then `pnpm verify:smoke`.
+
+Drill on 2026-11-27: a 32 KB dump of 20 runs, 66 steps and 3 approvals took 0.4 s. The same counts came back after the restore, and from `down -v` to a green smoke test (28 passed) took 23.5 s.
