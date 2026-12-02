@@ -45,7 +45,7 @@ sequenceDiagram
   W2->>DB: commit step 3 succeeded, replayed = true
 ```
 
-What it proved on core compose ([verification report section 2](https://github.com/geopjinfo/relay-capstone/blob/main/docs/verification-report.md#2-kill-and-resume-drill-and-duplication-check)):
+What it proved on core compose ([verification report section 2](Verification-report#2-kill-and-resume-drill-and-duplication-check)):
 
 | Kill | Duplicates | Replays | Resume |
 |---|---|---|---|
