@@ -47,7 +47,9 @@ Local Docker Compose. Ports are published on `127.0.0.1` only, and every image i
 | `migrate` | core | none | One-shot: migrations and seeds, before the api and worker start |
 | `api` | core | 8080 | REST, webhook, console under `/console/`, `/docs` |
 | `worker` | core | internal metrics only | Runs the steps; scale with `--scale worker=2` |
-| `jaeger` | addons | 16686, 4318 | Tracing UI and OTLP, with `OTEL_ENABLED=true` |
+| `site` | site | 8085 | The landing page, static files behind Caddy (`--profile site`) |
+| `jaeger` | addons | 16686, 4318 | Tracing UI and OTLP, with `OTEL_ENABLED=true`; a captured trace and the worker's metrics are in the [verification report](Verification-report#observability-snapshot) |
+| `prometheus`, `grafana`, `loki`, `alloy` | observability | 9090, 3000 | SLOs, burn-rate alerts, the "Relay overview" dashboard and 7 days of shipped logs (REQ-273); set `GRAFANA_ADMIN_PASSWORD` first ([RUNBOOK](Runbook#slos-and-alerts)) |
 
 The full diagram and which env each container gets are in [SAD.md section 13](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#deployment-view).
 
@@ -59,7 +61,8 @@ The full software architecture document is [SAD.md](https://github.com/geopjinfo
 |---|---|
 | [1. Purpose, scope and how to read this](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#1-purpose-scope-and-how-to-read-this) | Scope and quality targets |
 | [2. Context](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#2-context) | Actors, outside systems and quality attributes |
-| [4. Containers and components](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#4-containers-and-components) | api, worker, console, engine, db and clients, and how they depend on each other |
+| [3. Constraints](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#3-constraints) | What the pack and the brief fix |
+| [4. Containers and components](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#4-containers-and-components) | api, worker, console, engine, db and clients, and how they talk |
 | [5. Console (frontend)](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#5-console-frontend) | Screens, polling, token handling and the CSP |
 | [6. Engine internals](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#6-engine-internals) | Node catalog, template resolution, the AI node and its repair retry |
 | [7. Data model](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#7-data-model) | Tables, keys, indexes and data governance |
@@ -70,5 +73,7 @@ The full software architecture document is [SAD.md](https://github.com/geopjinfo
 | [12. Observability](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#12-observability) | Logs, traces and metrics |
 | [13. Configuration and deployment](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#13-configuration-and-deployment) | Env schema, compose and the container baseline |
 | [14. Add-ons](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#14-add-ons) | Support triage, NL compiler and Prism-lite |
+| [15. Technology and dependencies (full scope)](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#15-technology-and-dependencies-full-scope) | Every dependency, its version and why |
 | [16. Architecture decisions](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#16-architecture-decisions) | Index of the ADRs |
+| [17. Open decisions (each needs a D-entry)](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#17-open-decisions-each-needs-a-d-entry) | Choices still open or decided, each with its D-entry |
 | [18. Risks and known limitations](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#18-risks-and-known-limitations) | What can go wrong and what's deferred |
