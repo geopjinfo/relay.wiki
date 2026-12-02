@@ -9,3 +9,4 @@
 - [Runbook](Runbook)
 - [Demo](Demo)
 - [Glossary](Glossary)
+- [Throughput and capacity](Throughput-and-capacity)
