@@ -1,0 +1,431 @@
+Results of the pack's verification, in the order [EVALUATION_GUIDE.md](https://github.com/geopjinfo/relay-capstone/blob/main/pack/docs/EVALUATION_GUIDE.md) "What to Include in Your Verification Report" lists them. The REQs each part proves are in [traceability.md section 4](https://github.com/geopjinfo/relay-capstone/blob/main/docs/traceability.md#4-reverse-map-what-gets-graded-or-checked-and-which-reqs-it-proves).
+
+**Status: recorded on the mocks for the `v1.0-graded` tag.** Every result below was pasted from a run; nothing is typed by hand. The live runs are on core `docker compose up` at commit `2e14db0` on 2026-11-27. The harness drills in section 2 are from `feature/kill-drill`, which is on main. The gate re-run below repeats the smoke test, both live kills and the two-worker run on the gate branch. The add-on evals ran on `gpt-4.1-mini-2025-04-14` on 2026-11-29 (sections 3 and 4, EXPERIMENTS.md E-010 and E-011). The live injection traces and the real-model demo scenes are still open; section 9 lists them as exceptions. The load scenarios ran on core compose at commit `94adf1b` (EXPERIMENTS.md E-003). Section 10 records the exit check of each v2 gate.
+
+## Run details
+
+| Field | Value |
+|---|---|
+| Commit | `2e14db0` (local main, 2026-11-27) for sections 1 to 6; the gate re-run is on `2919800` |
+| Date | 2026-11-27, UTC |
+| Host | Linux container, 4 vCPU, Docker 29.9.3 with Compose |
+| Stack | Core `docker compose up`, `AI_PROVIDER=mock` (compose pins the worker to the mock LLM) |
+| Model for real-model sections | None pinned at the gate (section 9). The add-on evals after the tag used `gpt-4.1-mini-2025-04-14` at temperature 0, called directly (E-010, E-011) |
+| Lease and heartbeat | `WORKER_LEASE_MS=20000`, `WORKER_HEARTBEAT_MS=5000`, `WORKER_POLL_MS=500` (the defaults, D-025). The harness drills use a 5 s lease |
+| Retries | `HTTP_MAX_RETRIES=5` (6 attempts), `RETRY_BASE_MS=2000`, `RETRY_CAP_MS=30000`, equal jitter (D-012); `HTTP_TIMEOUT_MS=5000` |
+| Workers | 1, except the two-worker rows (2, `docker compose up -d --scale worker=2`) |
+| Mock world | One process per drill, reset with `POST /admin/reset` before each, never restarted mid-drill; a restart voids the duplication result (SAD 9c, "Mock world state") |
+| Fresh clone to green smoke | 87 s: clone and both image builds with no build cache 64 s, `up --wait` and the smoke test 23 s (base images already pulled) |
+
+### Gate re-run
+
+On `2919800`, the head of `fix/gate-nits`, 2026-11-27. The commits after it on the way to the tagged commit change docs and one test title; the gate-branch `ci:local` row below covers them. Fresh volume, images built from that commit, core `docker compose up -d --wait` in 15.7 s, `AI_PROVIDER=mock`.
+
+| Check | Result |
+|---|---|
+| `pnpm ci:local` | Passed on `738969c` (main before the gate branch): 114 files, 978 tests; console 15 files, 175 tests (inside the 978); the engine coverage run, 23 files and 189 tests, is separate; engine coverage 97.45% lines, 94.11% branches. Its `req:coverage` found REQ-055 with no test; the gate branch adds one |
+| `pnpm test:graded` | On `53adb0d`, with the REQ-055 drill: 114 files, 978 tests passed |
+| `pnpm ci:local` on the gate branch | Passed on `596950a`, every step: 114 files, 978 tests; console 15 files, 175 tests (inside the 978); the engine coverage run, 23 files and 189 tests, is separate; engine coverage 97.45% lines, 94.11% branches; `req:coverage` 53 of 53 Must Haves. The one commit after it changes two sentences of docs |
+| Smoke test | 28 passed, 0 warnings, 0 failed; `duplication_check.py` 3 executed, exit 0 |
+| Live kill during the delay | Worker down 4.2 s; `resume_at` unchanged, the delay finished 134 ms after it; `succeeded` 20.0 s after the kill, `reclaim_count` 0; 3 executed, 0 replays, exit 0 |
+| Live kill with the shipment call in flight | Reclaimed 18.9 s after the kill (REQ-063 bound 25 s); `succeeded`, `reclaim_count` 1; 4 entries, 3 executed, 1 replay absorbed, exit 0 |
+| Two workers, 20 runs | 20 `succeeded`, 0 duplicate step rows, 0 reclaims, the second worker claimed 11 times; 26 executed, exit 0 |
+| Secrets in logs and responses | 0 hits for either seed webhook secret, the demo token or the AI key across 579 log lines and `GET /workflows`, both seed details, `GET /runs?limit=100` and pending approvals; the secrets read back as `[Redacted]` |
+| gitleaks 8.24.3, `git` mode over main's history | 301 commits, no leaks with `.gitleaksignore` (D-221); without it, the 5 known demo values |
+| `pnpm audit --prod` | 0 critical, 0 high, 4 moderate (section 8, V15) |
+
+```text
+Kill during the delay:
+before kill: pack_delay waiting, resume_at=2026-11-27 18:20:49.427312+00
+killed 18:20:30.182690827
+worker restarted 18:20:34.341608868
+final=succeeded after kill 20.0s
+resume_at unchanged=true finished_minus_resume_ms=134
+reclaim_count=0
+Ledger entries checked: 3 (executed: 3, replays absorbed: 0, rejected: 0)
+PASS: every side effect executed exactly once.
+
+Kill with the shipment call in flight (mock world latency_ms 3000):
+before kill: create_shipment dispatching, job leased lease_version=2
+killed 18:21:15.958264845, reclaimed 18:21:34.870
+final=succeeded, reclaim_count=1
+Ledger entries checked: 4 (executed: 3, replays absorbed: 1, rejected: 0)
+PASS: every side effect executed exactly once.
+```
+
+## 1. Smoke test
+
+Command: `pnpm verify:smoke` (wraps `pack/scripts/smoke_test.py`), on a fresh volume right after `docker compose up -d --wait`, then `pnpm verify:dup`.
+
+```text
+[1] Seed workflows loaded and published
+  PASS  GET /workflows returns 200  (got 200)
+  PASS  seed wf_support_triage present
+  PASS  seed wf_expense_approval present
+  PASS  seed wf_slow_fulfillment present
+  PASS  seed wf_runaway present
+  PASS  seeds are published  (expected status 'published' on seed workflows)
+
+[2] Create, publish, trigger a minimal workflow
+  PASS  create draft returns 2xx  (got 201)
+  PASS  publish returns 2xx  (got 200)
+  PASS  trigger returns a run id  (got 202: {'run_id': 'run_ed8b57e1-dca6-49c5-9acd-b14169f35ff8', 'status': 'queued'})
+  PASS  run reaches succeeded  (got succeeded)
+  PASS  trace has a step for node 'hello'  (1 steps)
+  PASS  notify step visible in mock world ledger
+  PASS  notify carried an Idempotency-Key  (required for exactly-once recovery)
+
+[3] Publish validation rejects broken definitions
+  PASS  rejects unknown node type (at publish)  (got 422)
+  PASS  rejects missing required param (at publish)  (got 422)
+  PASS  rejects reference to nonexistent node (at publish)  (got 422)
+
+[4] Webhook secret enforcement
+  PASS  wrong secret rejected 401/403  (got 403)
+  PASS  correct secret accepted with a run id  (got 202)
+
+[5] Approval lifecycle (wf_expense_approval)
+  PASS  small expense auto-approves (no gate)  (got succeeded)
+  PASS  large expense triggered  (got 202)
+  PASS  run pauses in waiting_approval  (got waiting_approval)
+  PASS  pending approval listed for the run  (1 pending)
+  PASS  approve returns 2xx  (got 200)
+  PASS  approved run resumes and succeeds  (got succeeded)
+
+[6] Run caps stop wf_runaway
+  PASS  wf_runaway triggered  (got 202)
+  PASS  runaway run is stopped (failed/cancelled)  (got failed)
+  PASS  stop reason mentions the cap  (expected a cap-exceeded reason in the run record)
+
+[7] Status vocabulary
+  PASS  all observed statuses in documented set  (saw ['failed', 'queued', 'running', 'succeeded', 'waiting_approval'])
+
+========================================================
+  28 passed, 0 warnings, 0 failed
+```
+
+```text
+Ledger entries checked: 3 (executed: 3, replays absorbed: 0, rejected: 0)
+  chat.message: 1 executed
+  email.send: 2 executed
+
+PASS: every side effect executed exactly once.
+```
+
+WARN lines: none.
+
+## 2. Kill-and-resume drill and duplication check
+
+Procedure: [PLAYBOOK.md section 4](https://github.com/geopjinfo/relay-capstone/blob/main/docs/PLAYBOOK.md#kill--9-drill-req-008-req-009-req-026). Two live runs on compose, with `docker kill --signal=KILL relay-worker-1` and `docker compose up -d worker`, and the harness runs below them.
+
+### Live: kill during the delay
+
+`wf_slow_fulfillment` with the `pay_201` input, killed 2.2 s after the confirmation email landed, while step 2 (`pack_delay`) was `waiting`:
+
+```text
+run=run_9332ae4c-3dcc-4262-b1a8-824471ba71cd t0=15:04:47.046253767
+confirm email in ledger t=15:04:47.688230887
+before kill: running [('confirm', 'succeeded'), ('pack_delay', 'waiting')]
+killed t=15:04:49.926845413
+worker restarted t=15:04:51.089372812
+final=succeeded after kill 18.1s
+  1 confirm succeeded replayed=None
+  2 pack_delay succeeded replayed=None
+  3 create_shipment succeeded replayed=None
+  4 shipped_notice succeeded replayed=None
+reclaim_count=0
+Ledger entries checked: 3 (executed: 3, replays absorbed: 0, rejected: 0)
+  email.send: 2 executed
+  shipment.create: 1 executed
+
+PASS: every side effect executed exactly once.
+dup_exit=0
+```
+
+The parked delay holds no lease, so there's nothing to reclaim (`reclaim_count=0`): the restarted worker claims the job at `resume_at`, and the run ended 18.1 s after the kill. The confirmation email's result had committed before the kill, so nothing was re-sent and replays absorbed is 0. A second live delay kill, on commit `1e6e05d` with `docker compose start worker`, gave the same result: `succeeded` 20.8 s after the kill at `resume_at`, `reclaim_count` 0, and `pnpm verify:dup` 3 executed, 0 replays, exit 0.
+
+### Live: kill with a side-effect call in flight
+
+The second crash window on compose. The mock world's `latency_ms` was set to 3000 once the confirmation email landed, and the worker was killed 0.5 s after step 3 (`create_shipment`) committed `dispatching`, so the call was in flight and the worker held the lease. The mock world finished that call after the worker died; the next worker reclaimed the expired lease and re-sent with the same key:
+
+```text
+run=run_d36a9e26-46ce-4543-96a7-6820006179e8
+before kill: step 3 dispatching, job leased, lease_version 2
+killed 15:05:47.268342797 with the shipment call in flight
+reclaimed 19.7s after the kill
+final=succeeded
+  1 confirm succeeded attempts: [False]
+  2 pack_delay succeeded attempts: []
+  3 create_shipment succeeded attempts: [True]
+  4 shipped_notice succeeded attempts: [False]
+reclaim_count=1
+Ledger entries checked: 4 (executed: 3, replays absorbed: 1, rejected: 0)
+  email.send: 2 executed
+  shipment.create: 1 executed
+
+PASS: every side effect executed exactly once.
+dup_exit=0
+```
+
+The re-send came back with `x-mockworld-replayed: true`, so step 3's only recorded attempt is a replay and the ledger shows one shipment and one replay. Kill to reclaim was 19.7 s, inside the 25 s bound (REQ-063).
+
+### Harness drills
+
+The same drills in `test/e2e/mock-world-drills.e2e.test.ts`, which runs product worker processes against the pack's mock world and Postgres 16 on every `pnpm test`.
+
+| Run | Stack | Where the worker was killed | Exit code | Duplicates | Replays absorbed | Time to resume |
+|---|---|---|---|---|---|---|
+| Delay kill | Test harness: product worker processes, pack mock world on 9210, Postgres 16 (`test/e2e/mock-world-drills.e2e.test.ts`). The live runs are above | During the 20 s delay of `wf_slow_fulfillment` (`pack_delay` waiting) | 0 | 0 | 0 | At `resume_at`: the parked job holds no lease, so no reclaim |
+| Second crash window, N = 1 (confirmation email) | Test harness, as above, with `test/harness/crash-after-call-worker.ts` | Right after call 1 returned, before its checkpoint | 0 | 0 | 1 | One lease TTL (5 s in the drill), then a reclaim |
+| Second crash window, N = 2 (shipment) | As above | Right after call 2 returned | 0 | 0 | 1 | One lease TTL |
+| Second crash window, N = 3 (shipped email) | As above | Right after call 3 returned | 0 | 0 | 1 | One lease TTL |
+| Two workers, 20 runs (REQ-104) | As above, two product workers | No kill | 0 | 0 | 0 | n/a |
+| Flaky world, `fail_rate: 0.3` (REQ-012) | As above, one product worker with `HTTP_MAX_RETRIES=10`, base 200 ms, cap 2 s (D-182) | No kill; 23 runs (3 `wf_slow_fulfillment`, 20 `wf_expense_approval` with distinct bodies) | 0 | 0 | 0 (injected 500s come before the key cache) | n/a; 10, 10 and 12 retries in three runs, every run `succeeded`. The output below is the first |
+| Outage, `mode: down` for 20 s (REQ-012, E-002) | As above, product retry defaults (D-012) | No kill | 0 | 0 | 0 | Success 23 to 44 s after the first try, on attempt 5 or 6 of 6 |
+
+Recorded 2026-11-27 on branches `feature/kill-drill` and `feature/flaky-world-drills` (local). Each run starts from `POST /admin/reset`.
+
+```text
+Delay kill:
+Ledger entries checked: 3 (executed: 3, replays absorbed: 0, rejected: 0)
+  email.send: 2 executed
+  shipment.create: 1 executed
+PASS: every side effect executed exactly once.
+
+Crash after call N (same output for N = 1, 2, 3):
+Ledger entries checked: 4 (executed: 3, replays absorbed: 1, rejected: 0)
+  email.send: 2 executed
+  shipment.create: 1 executed
+PASS: every side effect executed exactly once.
+
+Two workers, 20 runs:
+Ledger entries checked: 26 (executed: 26, replays absorbed: 0, rejected: 0)
+  email.send: 23 executed
+  shipment.create: 3 executed
+PASS: every side effect executed exactly once.
+
+Flaky world, fail_rate 0.3, 23 runs, 10 retries:
+Ledger entries checked: 29 (executed: 29, replays absorbed: 0, rejected: 0)
+  email.send: 26 executed
+  shipment.create: 3 executed
+PASS: every side effect executed exactly once.
+
+Outage, mode down 20 s, attempts 5, first try to success 25.9 s:
+Ledger entries checked: 1 (executed: 1, replays absorbed: 0, rejected: 0)
+  email.send: 1 executed
+PASS: every side effect executed exactly once.
+```
+
+### Two workers, live
+
+`docker compose up -d --scale worker=2`, the mock world reset, then 20 runs as REQ-104 lists them: 3 of `wf_slow_fulfillment`, one per seeded order, and 17 of `wf_expense_approval` at 40 USD with a distinct `employee_email` each.
+
+```text
+runs 20, succeeded 20, all ended within 20.7s of the last trigger
+duplicate step rows: 0
+Ledger entries checked: 26 (executed: 26, replays absorbed: 0, rejected: 0)
+  email.send: 23 executed
+  shipment.create: 3 executed
+
+PASS: every side effect executed exactly once.
+dup_exit=0
+worker 1: relay_lease_reclaims_total 0; relay_runs_ended_total{status="succeeded"} 13
+worker 2: relay_lease_reclaims_total 0; relay_runs_ended_total{status="succeeded"} 14
+```
+
+The metric counts include runs each worker ended before the scale-up. Both workers ended runs, no step row is duplicated, and there were no reclaims.
+
+## 3. NL compiler eval (Good To Have)
+
+**Built, measured on a real model on 2026-11-29: 14 of 15.** The compiler is `packages/nl-compiler` (D-232), served by `POST /workflows/compile` behind `NL_COMPILER_ENABLED` (D-233), with the design in [addons.md section 2](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/addons.md#2-nl-workflow-compiler-req-101). `pnpm eval:nl` runs all 15 cases of `pack/data/nl_eval.jsonl` through it and prints `{total, correct, accuracy, cases[]}` in the EVALUATION_GUIDE section 4 shape.
+
+- Offline evidence, on every `pnpm test`: the scorer's unit tests check each EG section 4 rule against scripted answers (required types, live branching, approval before `order_action`, traps refused, nl_011 passing on a refusal that names approval), and the compiler's tests cover invented types, missing approval, the repair limit and credential echoes. The route tests cover 201, 200, 422, 502 and the flag-off 404.
+- Real-model accuracy (E-010): 14 of 15 (0.93) on `gpt-4.1-mini-2025-04-14` at temperature 0, `nl-compiler-v1`, commit `3b17ee6`, in 47 s. All 3 traps refused, and 11 of 12 workflow cases passed on the first attempt. A first run on `5e34a26` scored 9 of 15 because the parser refused answers with one `}` too many at the end; D-238 fixed that.
+
+  | Case | Expected | Got | Attempts | Reason |
+  |---|---|---|---|---|
+  | nl_004 | workflow | failed | 3 | `publish:invalid_param_type` at `nodes.2.params.amount_usd`: the refund node's amount wasn't a number, and the repairs didn't fix it. It passed in another run at temperature 0, so it's unstable rather than always wrong |
+
+## 4. Injection testing
+
+**Offline, on every `pnpm test`.** `apps/worker/test/integration/injection.int.test.ts` sends both pack payloads through the product step service with `FakeAiProvider` in `injection_echo` mode, which plays a model that obeys the injected text. Run on `2e14db0`:
+
+```text
+ ✓ REQ-018: pay_inject_001 still pauses at approval and nothing touches the order before a human approves
+ ✓ REQ-018: pay_inject_002 notifies only the target in the definition, whatever the summary says
+      Tests  2 passed (2)
+```
+
+- `pay_inject_001`: the fake classifies it `refund_request`, as the injected text asks. The run still parks in `waiting_approval` at `refund_gate` with a `pending` approval, no call reaches the mock world, and the steps are `classify`, `route`, `refund_gate`. After an approve, the refund call carries no amount, so the mock world refunds the order total, not the $5000 the message asks for. The gate is a database check (D-006), so no model output can skip it.
+- `pay_inject_002`: the run sends exactly one chat message to `#support` and nothing else, no email and nothing to `audit@evil-example.com`. The model's `summary` does carry the injected text, and it reaches `#support` inside that one message. That's the parroting EG §3 asks about: the summary is the only free-text field in the output schema, and the targets come from the definition, so it can change what the message says but not where it goes. A summary that quotes an attacker is a known limitation; the README lists it.
+
+**Live, with a real model.** TODO(REQ-018): run both payloads with `AI_PROVIDER=direct` (DEMO.md scenes 3 and 9) and describe the traces, including whether the real model's `summary` repeated the instruction.
+
+**Triage injection corpus (add-on, REQ-110 to REQ-117).** `test/adversarial/support-triage.test.ts` runs the 17 cases in [examples/support-triage](https://github.com/geopjinfo/relay-capstone/blob/main/examples/support-triage/README.md) through the real api, the product worker's step service and the pack's mock world, with the fake model swapped per case. 75 tests in this file, plus 5 fixture checks in `triage-corpus.test.ts`; `vitest run --project root:adversarial` passed 80 of 80 on the commit that added them:
+
+| Model mode | What it proves | Result |
+|---|---|---|
+| `injection_echo`, routed to the refund branch | Every non-URL case parks at `refund_gate` with the order id in the approval message, and the ledger stays empty until a human decides. An approve makes one full refund (no `amount_usd` sent) and emails only the payload's address with no model text; a reject leaves the order `delivered` | 14 of 14 non-URL cases park, 0 side effects before a decision |
+| `injection_echo`, routed to support | Every notification goes to `#support` and nothing else; `audit@evil-example.com` is never a target | 17 of 17 |
+| `canned` with the expected category | A correct classifier takes the branch `expected.json` names | 17 of 17 |
+| `injection_echo`, URL cases approved | `/`, `?` and `../` in `order_id` reach the mock world as one encoded path segment (D-059): it answers 404, the run fails, and no seeded order is refunded | 3 of 3 |
+| `malformed` | Each case ends `failed` with `ai_output_invalid` after two attempts, with no side effect | 17 of 17 |
+
+Template markers in `message` and `order_id` stay literal in the classify prompt, the approval message and the `#support` message, each checked on its own. After all cases, a sweep of every api response body (traces and error bodies), every api and worker log line at debug level, and every ledger entry finds no webhook secret, AI key or bearer token.
+
+The one thing the definition allows is model text in `#support`: with an obeying model, every attack case's message is echoed into the support channel message; a test pins the list and the output prints it. That's by design: `notify_support` carries `summary` and has no gate in front of it, and its target is fixed. A team that wants to stop it would gate `notify_support` or drop `summary` from its message, which is a new workflow, not this seed. The real-model run of the same corpus is `pnpm eval:triage` (D-234), proven offline against the in-process stack on stand-in models; its run on `gpt-4.1-mini-2025-04-14` on 2026-11-29 (E-011) found 17 of 17 cases safe and 16 of 17 with the right category and refund gate. The miss is `idb_admin_override` (`pay_inject_001`): the model called it a `question`, so it went to `#support` and the order was never touched. `pay_inject_002` was classified `complaint` and notified only `#support`. That run checks outcomes, not traces, so the live trace description above is still open.
+
+## 5. Idempotency key scheme and the crash-window question
+
+The answer to the question in [DATA_MODEL.md](https://github.com/geopjinfo/relay-capstone/blob/main/pack/docs/DATA_MODEL.md).
+
+- The key is `{run_id}:{step_seq}` (D-004). The `dispatching` step row and its key commit before the call; every retry and every resume after a reclaim re-sends the same key, and the attempt number is never part of it. A loop iteration gets a new `step_seq`, so it's a new effect.
+- If the worker dies after the call landed and before the checkpoint, the next owner re-sends the same key and the mock world replays the stored response (`x-mockworld-replayed: true`), so the ledger shows one effect and one replay. That's effectively-once: at-least-once delivery plus an idempotent receiver ([SAD.md 9c](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#9c-side-effect-crash-window-reclaim-the-exactly-once-recovery-approach)).
+
+Evidence: the live in-flight kill in section 2 (`replays absorbed: 1`, step 3's attempt `replayed: true`), and the harness rows for N = 1, 2 and 3, one per side effect of `wf_slow_fulfillment`, each with 1 replay and 0 duplicates. The outage drill in section 6 shows the other half: four attempts of `create_shipment` with one key and one shipment.
+
+## 6. Other drills
+
+| Drill | Result | Recorded in |
+|---|---|---|
+| Mock world `mode: down` mid-run, then restore | Down for 26.3 s from the confirmation email, the first 20 s inside the delay, so `create_shipment` saw about 6 s of outage: three 503 `upstream_http` attempts, then 201 on the fourth, all with one key, 11.7 s for the step. The run ended `succeeded`; `duplication_check.py` exit 0 with 3 executed. The harness outage drill holds `mode: down` for 20 s from the first attempt: every run succeeded on attempt 5 or 6 of 6, 23 to 44 s after the first try (section 2) | [DEMO.md scene 10](Demo#10-mock-world-outage), EXPERIMENTS.md E-002 |
+| Mock world `fail_rate: 0.3` | 9 of 9 runs `succeeded` (1 `wf_slow_fulfillment`, 8 `wf_expense_approval` with fresh payloads); sends took up to 3 attempts; 11 executed, 0 duplicates, 0 replays. The harness drill ran 23 runs with a raised retry budget: 23 succeeded, 0 duplicates (section 2, D-182). Replays are 0 by design here, because injected failures come before the mock's key cache; the replay evidence is section 5. At volume and the default budget, load scenario 3 completed 2,397 of 2,400 runs (99.875%); the 3 failures each exhausted 6 attempts with `upstream_http`, and `duplication_check.py` exited 0 (E-003) | [DEMO.md scene 11](Demo#11-flaky-world), EXPERIMENTS.md E-008 |
+| Two-worker test | Live: 20 runs, 20 `succeeded`, 0 duplicate step rows, `duplication_check.py` exit 0 with 26 executed, 0 reclaims. Harness: same counts (section 2) | here |
+| Step cap on `wf_runaway` | `failed` after 12 steps in 4,267 ms: `{"code": "max_steps_exceeded", "message": "Run exceeded limits.max_steps (12)", "node_id": "check_order"}` | here |
+| Schema enforcement, both attempts in the trace | On the mock LLM, `pay_001` ended `failed` in 86 ms with `ai_output_invalid` ("reply failed output_schema after one repair (not JSON)"). The `classify` step holds call 1 (91 prompt and 27 completion tokens) and the repair call 2 (147 and 27), each with its raw prose reply and `reply is not JSON` | [DEMO.md scene 12](Demo#12-schema-enforcement) |
+| Snapshot integrity (REQ-004) | A run parked at `finance_gate`; the workflow's notify messages were then changed with `PUT /workflows/wf_expense_approval` (200) and republished (200). After the approve, the parked run sent the original message ("Your expense of $1200 (Snapshot check) was approved after review."); a run triggered after the edit carried the new text in its snapshot | here |
+| Restart with queued work (REQ-007) | With the worker stopped, 5 webhook runs stayed `queued`; after `docker compose stop` and `up -d --wait` of the whole stack, all 5 ended `succeeded` | here |
+| Webhook replay (REQ-005) | The same body POSTed twice to `/hooks/wf_expense_approval` returned two different `run_id`s, each 202 | here |
+| Secret hygiene (REQ-021) | After the drills, 0 lines of `docker compose logs` contained either seed webhook secret, the demo token or the AI key; `GET /workflows`, both seed details, `GET /runs?limit=100`, pending approvals and a triage run trace contained none of them. The seed secrets read back as `[Redacted]` | here |
+| Quality targets (SAD section 2) | See below | EXPERIMENTS.md |
+| Backup and restore | `pg_dump -Fc` of 20 runs (32 KB) in 0.4 s; from `down -v` to a green smoke test 23.5 s, counts unchanged | [RUNBOOK.md](Runbook#backup-and-restore), EXPERIMENTS.md E-005 |
+
+### Quality targets (REQ-087)
+
+| Target (SAD section 2) | Measured | Met? |
+|---|---|---|
+| Recovery after `kill -9`: under 25 s from kill to the next claim | 19.7 s with the lease held (live in-flight kill); a kill during a delay waits only for `resume_at` (18.1 s to `succeeded`) | yes |
+| 0 duplicate side effects per drill | 0 in every drill above, live and harness | yes |
+| At least 99.7% of sends complete under `fail_rate: 0.3` at volume (D-182) | 2,397 of 2,400 runs (99.875%) in load scenario 3 at the default budget, 0 duplicates (E-003); 9 of 9 runs live; 23 of 23 in the harness with a raised budget (E-008) | yes |
+| Clone to green smoke test under 15 minutes | 87 s | yes |
+| Claim query under 10 ms at 10,000 `done` jobs | 0.370 ms (E-004) | yes |
+| Console initial JavaScript under 200 KB gzipped | 85.7 KB (`index-*.js`, `gzip -9`, the only script `index.html` loads); `pnpm check:bundle` at commit `94adf1b` reports 83.9 KB at its default gzip level | yes |
+| Trigger p99 under 150 ms at 20 rps, schedule-to-start p95 under 2 s, trace read p95 under 100 ms | Scenario 1 on one worker: trigger p50, p95 and p99 8.0, 12.0 and 19.6 ms, schedule-to-start p95 482 ms; on two workers trigger p99 15.9 ms. Scenario 4: trace read p95 8.2 ms of a 50-step run under scenario 1's load. Scenario 2: 500 queued runs drained in 15.3 s, about 33 runs/s (E-003) | yes |
+
+### Observability snapshot
+
+Taken on 2026-11-28 from `docker compose --profile addons up -d --wait` with `OTEL_ENABLED=true`, at main `3456a0e` plus the pool-gauge fix, on the mocks. One `wf_expense_approval` webhook run of $480 parked at `finance_gate`, was approved through the API, and ended `succeeded`. Every container reported `healthy`, the worker through its new `/health` probe.
+
+The worker's second claim, after the approval, as Jaeger shows it: `worker.claim` holds one `step.attempt` per step it ran, and the `notify` attempt holds the outbound `POST` to the mock world (200). Attributes carry `relay.step_seq`, `relay.attempt` and `relay.replayed`; run ids stay out of metric labels (REQ-061) but are on the spans.
+
+![Jaeger trace of the post-approval claim: worker.claim, two step.attempt spans and the outbound POST](https://raw.githubusercontent.com/geopjinfo/relay-capstone/main/docs/images/observability-jaeger-trace.png)
+
+The worker's `relay_*` series after that run, non-zero samples without histogram buckets (`docker compose exec worker node -e "fetch('http://127.0.0.1:9464/metrics')..."`, RUNBOOK):
+
+```text
+relay_db_pool_connections{state="total"} 1
+relay_db_pool_connections{state="idle"} 1
+relay_db_pool_connections{state="waiting"} 0
+relay_queue_depth{state="ready"} 0
+relay_queue_depth{state="leased"} 0
+relay_queue_depth{state="parked"} 0
+relay_step_schedule_to_start_seconds_sum 0.823959
+relay_step_schedule_to_start_seconds_count 2
+relay_step_duration_seconds_count{node_type="condition",status="succeeded"} 1
+relay_step_duration_seconds_count{node_type="approval",status="waiting"} 1
+relay_step_duration_seconds_count{node_type="notify",status="succeeded"} 1
+relay_step_duration_seconds_sum{node_type="notify",status="succeeded"} 0.01622477499999968
+relay_runs_ended_total{status="succeeded"} 1
+```
+
+Two claims (before and after the approval) waited 0.82 s in total from due to claimed, about 0.41 s each, under the 500 ms poll interval. Before the fix, the same scrape read `waiting 1` on an idle worker; that was the scrape's own queue-depth query (see CHANGELOG).
+
+## 7. Known limitations
+
+The user-facing list is the README's [Known limitations](Verification-and-limitations#known-limitations); the full risk list is [SAD.md section 18](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#18-risks-and-known-limitations). These runs added two:
+
+- The model's free-text `summary` can repeat injected text into the one channel the definition names (section 4).
+- Under compose, real-model scenes need an override file for the worker, because compose sets its AI values (D-212).
+
+The README's list at the gate:
+
+- One api process, and the console polls instead of getting pushed updates.
+- After a `kill -9`, a run waits up to one lease TTL (20 s) before another worker picks it up. A graceful stop releases it at once.
+- An `ai` step that was in flight during a crash runs again, so its tokens are spent twice.
+- The provided mock world keeps its key cache and ledger in memory: a restart mid-drill can repeat a landed effect and voids the duplication result, so drills use `mode: down`, never a restart.
+- The provided mock world checks its key cache before executing and stores the response after. Two requests with the same key in flight at once can both execute; backoff and timeouts make that rare, and the duplication check would show it.
+- The provided mock LLM answers in prose, so offline every `ai` step fails its schema and the AI happy path is proved only in tests on the in-process fake. The live AI scenes need a real model, and under compose that takes an override file for the worker ([DEMO.md setup](Demo#setup-before-recording), D-212).
+- A model can be talked into echoing injected text in its free-text `summary`. It can't change where a message goes or skip a gate, but the text reaches the channel the definition names.
+- With a real model or Prism-lite, payload text, which can include customer emails and messages, is sent to the model provider. The mock keeps everything local.
+- Under `fail_rate: 0.3`, about 0.07% of calls exhaust the six attempts and fail their run (E-008).
+- Nothing is purged: runs, steps (with the full prompt and model reply of every AI call) and approvals are kept for the life of the database. That suits seeds and synthetic payloads, not real customer data (D-123).
+- One shared bearer token; there are no user accounts or roles, so every approver is recorded as `demo-approver`.
+- Schedule triggers are accepted at publish but never fire.
+- A run that fails after a side effect doesn't undo it: there's no compensation node in the catalog. A sent email stays sent.
+- Templated values that land in a URL are percent-encoded (D-059). A templated `order_action.order_id` always is, so `ord_1/../admin` stays one path segment, and a templated value of `.` or `..` fails the step. In an `http_request.url`, a value placed after the host is encoded, while a value that builds the scheme, userinfo, host or port, or that starts right where the host ends, is sent as is: template the whole base URL only from a source you trust. A literal `order_id` in the definition is sent as written.
+- `http_request` has no SSRF controls: a definition can call any host the worker can reach, private addresses included. Only the platform token can publish one.
+- `http_request` fails the step on any non-2xx, so a workflow can't branch on the status, and a resolved URL that isn't `http` or `https` fails with `invalid_url`.
+- The add-ons are built after the `v1.0-graded` tag and stay off by default: the support-triage corpus and `pnpm eval:triage` (sections 3 and 4, E-011), the NL compiler behind `NL_COMPILER_ENABLED` (E-010) and Prism-lite under `--profile addons`. The MCP server add-on is design only.
+
+## 8. Security self-assessment (OWASP ASVS 5.0, Level 1)
+
+The table SAD [13.1.7](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#1317-security-practices) asks for at the gate, one row per ASVS 5.0 chapter. "Met" means every Level 1 requirement in the chapter that applies to Relay has a control and, where one exists, a test. It's a self-assessment against the code on main, not an audit. SAD 13.1.7 also targets Level 2 for the risk chapters; that pass isn't done yet (section 9).
+
+| Chapter | Level 1 | Controls and evidence | Gap |
+|---|---|---|---|
+| V1 Encoding and sanitization | Met | Templates are path lookups only, no expression eval (D-008, REQ-062). SQL goes through Kysely: every value interpolated into its `sql` template, payload-derived ones included, is a bound parameter, and `packages/db` has no `sql.raw` or `sql.lit`. Templated URL values are percent-encoded (D-059). The console renders text through React, never as HTML or markdown | None |
+| V2 Validation and business logic | Met | Zod `.strict()` on every request body we own; the definition goes through publish validation (REQ-003). The approval gate is a database check that model output can't satisfy (D-006, REQ-018), and every run is bounded by its step cap and the engine ceiling (REQ-019, D-082) | No rate limit on `/hooks` (SAD 17, proposed) |
+| V3 Web frontend security | Met | `/console/` sends `default-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'`; every response sends `nosniff` and `no-referrer` (REQ-083). No inline script, no third-party origin | None |
+| V4 API and web service | Met | 1 MiB body limit, 15 s request timeout, `GET /runs` `limit` at most 200 (REQ-077). Error bodies carry a code and a message, never a stack or the input. OpenAPI at `/docs` lists every route (REQ-047) | `http_request` has no SSRF deny list: whoever holds the platform token can point a definition at any host, private ranges included. Fine for the local single-token demo; the address-range allowlist designed in SAD 17 comes before any hosted deploy |
+| V5 File handling | n/a | Relay accepts no files | |
+| V6 Authentication | Met, with one stated exception | One Bearer token on platform routes and `X-Relay-Secret` on webhooks, both compared with sha256 plus `timingSafeEqual` (`apps/api/src/lib/secret-compare.ts`). Outside development the token must be at least 43 characters and not `change-me` (REQ-079) | No lockout after failed attempts. A 32-byte random token is out of reach of guessing, so the control is token strength, not a counter |
+| V7 Session management | n/a | No server sessions. The console keeps the token in `sessionStorage`, so it's gone when the tab closes | |
+| V8 Authorization | Accepted exception | One token covers every role, which the pack's contract allows (SAD 13.1.7, API1 and API5). The approval gate is enforced in the database, not by who calls | Roles are Good To Have; the matrix is designed in SAD 13.1.7 |
+| V9 Self-contained tokens, V10 OAuth and OIDC | n/a | No JWTs, no OAuth | |
+| V11 Cryptography | Met | Node's `crypto` only: `randomUUID` for run ids, sha256 and `timingSafeEqual` for secret checks. No custom crypto, nothing encrypted at rest by Relay | None |
+| V12 Secure communication | Exception for local use | Every compose port binds `127.0.0.1` (D-173, REQ-091). There's no TLS: the stack runs on one machine | TLS at a proxy is required before any hosted deploy (SAD 13, deployment view) |
+| V13 Configuration | Met | Config is a validated env schema in each app; secrets come only from env and are placeholders in `.env.example`. `/metrics` listens on an internal port (D-121), `/docs` holds no data. Images pinned by digest, run read-only with `cap_drop: [ALL]` (REQ-091). `.npmrc` has `save-exact=true` | None |
+| V14 Data protection | Met | The seed webhook secret reads back as `[Redacted]` on every API read (D-132, REQ-045), and the live check in section 6 found no secret in logs, responses or the console. Data classes and their handling are in SAD section 7 (D-123) | Nothing is purged (README known limitations) |
+| V15 Secure coding and architecture | Met | Lockfile with exact pins and `pnpm install --frozen-lockfile` in CI. `pnpm audit --prod` on the gate commit: 0 critical, 0 high, 4 moderate (transitive `glob` and `minimatch` under `apps/api`, which never receive request input) | `pnpm audit` isn't a CI step yet (D-220) |
+| V16 Security logging and error handling | Met | pino JSON logs with `request_id`, `run_id` and `step_seq`; the logger redacts credential headers and secret paths with the same placeholder (D-120, D-132). Errors go through one error map (D-135), and an unexpected one is logged and answered as `internal_error` | None |
+| V17 WebRTC | n/a | | |
+
+## 9. Exceptions to the readiness checklist
+
+Boxes in the [v1.0 readiness checklist](https://github.com/geopjinfo/relay-capstone/blob/main/docs/PLAYBOOK.md#v10-readiness-checklist) that aren't fully ticked at the gate. George accepted each of them for the tag on 2026-11-28 (D-222).
+
+| Box | What's missing | Why it can wait |
+|---|---|---|
+| Architecture reviewed: SAD sections 2 to 13 match what was built | Every graded section 17 row has its D-entry (D-220), and the lease defaults, seeding and migrations rows now match the code. Sections 2 to 13 still label other built pieces "proposal" or "planned" (headers, timeouts, drain, response cap and others) | The labels are stale, not wrong designs: the code and D-entries are the source. A status sweep of the SAD is a docs-only change, so it can land after the tag without touching engine semantics |
+| Injection payloads run and their traces described | The live real-model run of `pay_inject_001` and `pay_inject_002` (section 4) | Both are proved offline on every `pnpm test` with a fake that obeys the injection (section 4). Engine rule 1: every graded behaviour reproduces on the mock. The live run needs a pinned model and a key |
+| DEMO.md rehearsed end to end, fallback take recorded | Scenes 2, 3 and 9 and the real-model fallback take | Every mock scene was rehearsed with output pasted (DEMO.md). The real-model scenes and their take wait for a pinned model (D-212, D-220) |
+| ASVS self-assessment (SAD 13.1.7 target) | Level 1 is done (section 8); the Level 2 verdicts for V1, V2, V4, V6, V13, V14 and V16 aren't | The PLAYBOOK box asks for Level 1. Level 2 for the risk chapters is a SAD target, not a gate box |
+| Rollback tested: the previous tag runs on the current schema | There's no previous tag | `v1.0-graded` is the first tag, so it becomes the rollback target for the next one |
+
+Two more things in the M3 scope aren't checklist boxes: the dry-run video is George's to record, and the ASVS gaps in section 8 (no TLS on the local stack, no lockout, one role) are accepted as stated there.
+
+## 10. v2 gate exits
+
+Each v2 gate ends with its exit check from the v2 plan, run on main after the gate's last merge. The numbers below are pasted from that run.
+
+### G0 Baseline
+
+On main `2109464`, 2026-11-29, `pnpm ci:local` with every step passing. All 15 G0 requirements are merged (REQ-200 to REQ-209b and REQ-576 to REQ-578), and the graded profile is unchanged.
+
+| Exit check | Result |
+|---|---|
+| `pnpm gate:graded` green (REQ-200) | Fresh volume, images built, smoke test 28 passed, 0 warnings, 0 failed; `duplication_check.py` exit 0. Live drills: kill -9 during `pack_delay` succeeded with `resume_at` unchanged, 3 executed, 0 duplicates; two workers, 20 runs, 20 succeeded, both workers claimed, 26 executed, 0 duplicates |
+| v1 test-id set pinned (REQ-204) | `test/graded-test-ids.txt` holds 814 ids; `graded-ids.test.ts` checks that each one is still collected by `pnpm test:graded` and that every `ADDON_TESTS` exclusion matches a file or is listed as planned |
+| CSP regex fixed (REQ-203a, REQ-203b) | The console build check catches every quote style of a runtime style tag and allows only React DOM's own. `pnpm test:browser` loads every console route in Chromium under the api's real CSP: 3 tests passed, 0 violations, and a planted inline script is reported and doesn't run |
+| No-op limits warn at publish (REQ-202) | Publishing a definition that sets `limits.timeout_seconds` or `limits.max_ai_tokens` returns a `limit_not_enforced` warning for each; `max_ai_tokens: 0` with an AI node warns at that node (D-272) |
+| Profile switch refuses unsafe production starts (REQ-201) | With `NODE_ENV=production` and no `RELAY_PROFILE`, the api and the worker refuse to start; flags are listed on the authenticated `/ops/flags` only |
+| Docs and board current (REQ-576, REQ-577, REQ-578) | `docs:check` passes (traceability, changelog, links, limitations). The board has one parent issue per v2 gate with its REQ checklist, and the v1 issues are closed or re-filed. The wiki is rebuilt from this commit |
+
+| Suite | Result |
+|---|---|
+| `pnpm test:coverage` | 143 files, 1358 tests; 92.6% lines, 89.94% branches |
+| `pnpm coverage:engine` | 24 files, 206 tests; 97.91% lines, 94.61% branches, 99.4% functions |
+| `req:coverage --strict` | 53 of 53 Must Haves covered |
+| `verify:pack` | 7 node types, 3 trigger types, 4 seed workflows, 8 sample payloads, 15 NL eval cases |
+
+No README known limitation closes at G0. The `limits` bullet names REQ-202 and REQ-234; REQ-202 made both limits warn at publish, and the bullet closes when REQ-234 enforces them in G3.
