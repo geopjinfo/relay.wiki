@@ -1,3 +1,6 @@
+<details>
+<summary>The terms the engine docs use, from checkpoint to snapshot</summary>
+
 | Term | Means |
 |---|---|
 | Checkpoint | One fenced transaction that moves a run forward: a step row, the run's position and the job's state commit together. A side-effect step has two |
@@ -14,3 +17,5 @@
 | Due | A job whose `run_at` has passed, so it may be claimed |
 | Transient, permanent | Error classes. Transient errors (timeouts, connection errors, 5xx, 408, 429) are retried; everything else fails the step |
 | Snapshot | The copy of the definition a run takes at trigger time and executes, whatever happens to the workflow later |
+
+</details>
