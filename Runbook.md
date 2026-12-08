@@ -255,6 +255,16 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS jobs_leased_run_at_idx ON jobs (run_at) 
   ALTER INDEX audit_events_workflow_edits ATTACH PARTITION <partition>_workflow_edits;
   ```
   Skip a partition that already has the index, which happens when the sealer creates a partition after the parent index exists. The parent index turns valid once every partition's index is attached. Check `SELECT indisvalid FROM pg_index WHERE indexrelid = 'audit_events_workflow_edits'::regclass;` before the deploy: the migration skips an existing parent index even when it is still invalid.
+- Migration 0106 (REQ-372) indexes the partitioned `audit_events`, where `CONCURRENTLY` only works per partition. Create the parent index empty, build each partition's index concurrently, then attach each one:
+  ```sql
+  CREATE INDEX IF NOT EXISTS audit_events_run_acknowledged ON ONLY audit_events (workspace_id, target_id, occurred_at)
+    WHERE area = 'runs' AND action = 'acknowledged' AND target_type = 'run' AND outcome = 'success';
+  -- For each partition listed by: SELECT inhrelid::regclass FROM pg_inherits WHERE inhparent = 'audit_events'::regclass;
+  CREATE INDEX CONCURRENTLY IF NOT EXISTS <partition>_run_acknowledged ON <partition> (workspace_id, target_id, occurred_at)
+    WHERE area = 'runs' AND action = 'acknowledged' AND target_type = 'run' AND outcome = 'success';
+  ALTER INDEX audit_events_run_acknowledged ATTACH PARTITION <partition>_run_acknowledged;
+  ```
+  Skip a partition that already has the index, which happens when the sealer creates a partition after the parent index exists; the sealer's copy gets an automatic name, so look it up rather than by name: `SELECT c.relname FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid WHERE i.inhparent = 'audit_events_run_acknowledged'::regclass;` lists the partitions' indexes already attached. The parent index turns valid once every partition's index is attached. Check `SELECT indisvalid FROM pg_index WHERE indexrelid = 'audit_events_run_acknowledged'::regclass;` before the deploy: the migration skips an existing parent index even when it is still invalid.
 - The migration uses `CREATE INDEX IF NOT EXISTS`, so it then finds them and finishes at once.
 - A failed concurrent build leaves an `INVALID` index under the same name, which the migration would skip. Check `SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;`, drop any it lists and build them again.
 - Apply 0037 in a quiet window even after the prebuild. It takes an exclusive lock on `jobs` for the whole migration, so claims and heartbeats wait until it commits (seconds after a prebuild, the full build time without one).
@@ -417,6 +427,28 @@ If Postgres exits on its first start with `PRISM_GATEWAY_PASSWORD must be 16+ le
 
 The pack's `showcase` keys have `stream` on, so they can send `stream: true` (REQ-523): `curl -N` shows the events as they arrive. A stream's `x-prism-cost-usd` header is the hold, and the charge is the `prism.usage` event at the end. A stream that ends early is logged with `error_code` `client_closed` or the upstream code, and it is still charged for what streamed. A gateway stopped mid-stream leaves that hold to the sweeper.
 
+### Prism verification
+
+`pnpm prism:verify` checks the showcase stack end to end and rewrites `docs/showcases/prism-verification.md` (REQ-532).
+
+1. Start the stack as above with two more variables: `PRISM_ADMIN_TOKEN` (32+ characters), and `PRISM_DEMO_RPM=1000` so the demo key can take the load. On a volume made before, run `docker compose -f compose.prism.yaml up -d --force-recreate prism-migrate prism-lite` so the demo key picks up the new limit.
+2. From the repo root, with the same `PRISM_DEMO_KEY` and `PRISM_ADMIN_TOKEN` exported, run `pnpm prism:verify`. If your shell has an HTTP proxy set, add `NO_PROXY=127.0.0.1`. Add the cache eval's model flags (`--vocab-sha256 <hex>`, and `--model`/`--vocab` for local files) once the MiniLM model is present.
+3. Read the printed checks. Commit the page if the verdict is `passed` (or `incomplete` only because of the cache eval).
+
+The rate-limit check counts calls admitted past the limit, so a second run within a minute still passes with none admitted. The accounting window is the run's span plus 30 seconds each side, for clock skew between your machine and the database: another caller using the demo key or a pack key in that window makes the totals disagree, so run it on a quiet stack. A mismatch that persists on a quiet stack is a real accounting bug: compare `GET /admin/requests` for the run's window with the printed charges.
+
+### Prism embedding model
+
+The semantic cache (REQ-524) compares prompts by vectors from a local model (REQ-525). It is off unless `PRISM_EMBEDDER=onnx`.
+
+1. Build the gateway image with the model: `docker build -f apps/prism-lite/Dockerfile --build-arg PRISM_MODEL=minilm-1 --build-arg MINILM_VOCAB_SHA256=<hash> .`. The build fetches `model.onnx` and `vocab.txt` from the `models-minilm-1` release and fails on `digest mismatch` if either file isn't the pinned one. Without `PRISM_MODEL` the image carries no model.
+2. Start the gateway with `PRISM_EMBEDDER=onnx` and `PRISM_EMBED_VOCAB_SHA256=<hash>`. It logs `embedder ready` with the model and its width (384 for MiniLM).
+3. To run it from a checkout, point `PRISM_EMBED_MODEL_PATH` and `PRISM_EMBED_VOCAB_PATH` at the two files.
+
+If the gateway exits with `embedding model refused`, the message names the file, its sha256 and the one expected: the file is missing, changed or a different model. Don't change the expected hash to match a new file. A new model is a new release tag and a new D-entry, because the cache threshold was picked on the old one (REQ-526).
+
+To turn on the semantic cache (REQ-524), also set `PRISM_CACHE_TTL_SECONDS` and `PRISM_SEMANTIC_CACHE_THRESHOLD`, taking the threshold from the paraphrase eval's chosen point (REQ-526), never by hand. Run it from the repo root with the same files the gateway loads: `pnpm prism:eval:cache --model <model.onnx> --vocab <vocab.txt> --vocab-sha256 <hex>`. It prints the threshold picked on calibration and the held-out hits and false hits at it; if it says no threshold avoids a false hit, leave the cache off. Only showcase keys with `semantic_cache` on take part. Each lookup logs `semantic cache hit` or `semantic cache miss` with `similarity` and `lookup_ms`; a `lookup_ms` above a few milliseconds means the embedding is slowing the gateway, so raise it with the owners before widening use. To empty the cache, `DELETE FROM prism.semantic_cache` as the owner; entries also expire with the TTL.
+
 ## Local login
 
 Production can sign people in to the console with email, password and a TOTP code (REQ-211). Set `RELAY_LOCAL_LOGIN=true` on the api under `RELAY_PROFILE=production`. Sessions default to a 12-hour lifetime and a 30-minute idle timeout. Configure the policy under **Settings → Admin → Security**. The cookie is `__Host-` and `Secure`, so the console must be served over HTTPS, or from `http://localhost`, which browsers treat as secure.
@@ -532,6 +564,7 @@ With `RELAY_AI_BUDGETS=true` on the api (production profile only, and only with 
 With `RELAY_EVAL_SUITES=true` on the api and the workers (production profile only), a workspace keeps eval suites at `/ai/eval-suites` (REQ-283, D-1671), and the workers run them (D-1673). A suite has a prompt, an `output_schema`, a model and up to 200 labelled cases. The prompt reads a case's input as the trigger body, `{{trigger.body.field}}`, as an `ai` step's would. Each save is a new version, and versions are never changed or deleted.
 
 - **Save one.** As an editor, or with a key that has `workflows:write`: `POST /ai/eval-suites/triage` with `{"expectedVersion":0,"prompt":"Classify: {{trigger.body.subject}}","output_schema":{…},"model":null,"cases":[{"id":"refund","input":{"subject":"Refund please"},"expected":{"category":"billing"}}]}`. Send the version you read as `expectedVersion`. A save equal to the newest version answers it with 200.
+- **Use a registry prompt.** With `RELAY_PROMPT_REGISTRY=true` too, save with `"prompt":{"$prompt":"<sha256>"}` (the `hash` from `GET /ai/prompts/{name}`). The save copies that version's text into the suite, so a newer prompt version changes nothing until you save the suite again with its hash. `prompt_sha256` on a suite read says which version it runs. A 422 `invalid_prompt_ref` means no prompt in the workspace has that hash, or the registry is off.
 - **409 `eval_suite_version_conflict`.** Someone saved first. Read `GET /ai/eval-suites/{name}` again, and the error's details name the latest version.
 - **422 `invalid_eval_case`.** A case expects a field the schema doesn't declare, or a value outside that field's `enum`. The details name each `cases.N.expected.field`.
 - **409 `eval_suite_limit_reached` or `eval_suite_version_limit_reached`.** A workspace keeps 100 suites and a suite keeps 1000 versions. Save under a new name; old suites stay readable.
@@ -688,6 +721,16 @@ With `RELAY_DRAFT_REVIEW=true` (production profile only) members can ask for a r
 - **Migration 0104 on a large audit trail.** It indexes workflow edits in `audit_events`, which is partitioned, so `CONCURRENTLY` can't build it on the parent. Prebuild it as in [Indexes on a large table](#indexes-on-a-large-table), one partition at a time; until the parent index exists, approves read the audit trail without it.
 - **Who did what.** `review_requested`, `review_approved`, `review_changes_requested`, `review_withdrawn` and `review_commented` audit rows sit on the workflow. Comment text stays in the comment row, not the audit trail.
 
+## Promoting between environments
+
+Each deployment serves one workspace, so dev, staging and prod are separate deployments (REQ-590, D-1700). Set `RELAY_ENVIRONMENT` to `dev`, `staging` or `prod` on each api and turn on `RELAY_PROMOTIONS` (production profile only).
+
+- **Export.** `POST /workflows/{id}/versions/{version}/export` on the source deployment answers a `relay.promotion/1` bundle. Keep it as a file. It holds no webhook secret and no credential headers or url credentials, only the secret and connection names the target needs under `needs`. Other literals in the definition, such as a password in a request body, travel as the version history shows them, so keep those in secrets too.
+- **422 `promotion_refused`.** A credential header such as `Authorization` (an agent tool's too) holds a value, a url carries a key such as `api_key=` or a password, or a `query` map does. `details` names each place. Store it as a secret, reference it as `{"$secret": "NAME"}` in a header, publish, and export the new version.
+- **409 `environment_not_set`.** The api has no `RELAY_ENVIRONMENT`.
+- **Who exported what.** A `promotion_exported` audit row on the workflow names the version, environment and hash.
+- Workflows kept in Git promote through their branch instead: deploy the same file to each environment.
+
 ## Rolling out a feature the worker must support
 
 Some v2 features change what a run needs from the worker that runs it: secret references (`secret_refs`, turned on by `RELAY_SECRETS`), connection references (`connection_refs`, turned on by `RELAY_CONNECTIONS`), extension steps (`code_step`, `match_input_step`, `wait_event_step`, `send_email_step` and `call_workflow_step`, turned on by `RELAY_EXT_CATALOG`: a worker declares each one its extension catalog lists, and a run whose definition holds that node needs it; a worker that lists `send_email` also declares `send_email_rich`, which a run needs when a `send_email` has `html` or `attachments`), and the input guard (`ai_input_guard`, turned on by `RELAY_AI_INPUT_GUARD`: every worker of this version declares it, and a run whose definition has `guards.ai_input` needs it; `require_approval` also needs `ai_input_guard_approval`), and routed AI steps (`ai_routes`, turned on by `RELAY_PROVIDER_CONNECTIONS`: declared only by workers with `AI_PROVIDER=prism` and secrets on, and needed by a run whose definition has `ai_routes`). Runs record what they need, and a worker only claims runs it can run (REQ-223b, D-313). Workers from before this guard claim anything, so a feature turns on in two steps.
@@ -795,6 +838,8 @@ With `RELAY_RETENTION` on (production profile, on by default) a workspace keeps 
 - **Load.** A pass runs up to 20 batches of `RELAY_PURGE_BATCH` (500) runs, every `RELAY_PURGE_EVERY_SECONDS` (3600). The first pass after setting a short retention on a big workspace takes several passes to catch up; that is intended. Lower the batch if `pg_stat_activity` shows the delete holding locks or replication falls behind.
 - **On a large table.** Migration 0028 builds `runs_finished_idx` in the migration's transaction. On a big `runs` table, build it first with `CREATE INDEX CONCURRENTLY runs_finished_idx ON runs (workspace_id, finished_at, id) WHERE finished_at IS NOT NULL;` (Indexes on a large table); the migration then skips it.
 - **Audit events stay.** Run retention never deletes audit rows. Retire them as whole sealed months (Roles and grants, the audit trail paragraphs).
+- **Acknowledgements live in the audit trail.** A run acknowledged on the Overview (REQ-372) is marked only by its `acknowledged` audit row, which sits in the month it was made, not the run's. Keep audit retention at least as long as run retention, or a kept failed run whose acknowledgement month was retired comes back on the attention list.
+- **Migration 0106 on a large audit trail.** It indexes run acknowledgements in `audit_events`, which is partitioned, so `CONCURRENTLY` can't build it on the parent. Prebuild it as in [Indexes on a large table](#indexes-on-a-large-table), one partition at a time.
 - **Erase on request.** For one run: `POST /runs/{runId}/erase` with `{"confirm": true}`. For a person: `POST /data/erasure` with `{"subject": "<email or customer id>", "confirm": true}`, repeated until it answers `more: false`, `held: 0` and `live: 0`. A `live` run is still going: cancel it (`POST /runs/{id}/cancel`) or wait, then call again. Use the most specific subject you have; a short one such as a first name matches every run that mentions it. A call scans the workspace's runs, steps and approvals, so on a large workspace it can hit the statement timeout (503 `database_unavailable`); lower `RELAY_PURGE_BATCH` does not help there, so run it in a quiet period. Record the request: the audit row has the counts and who asked, never the subject. The subject is a bound query parameter, so a Postgres server with `log_min_duration_statement` or `log_statement = 'all'` can still write it to the server log: turn those off, or treat that log as personal data. Not erased: approval comments copied into `approvals` audit rows, which retire with their month (Roles and grants, the audit trail paragraphs), and anything already sent out (emails, webhooks, logs shipped elsewhere).
 
 ## Console administration (REQ-432, REQ-434, REQ-435, REQ-436, REQ-437, REQ-438, REQ-443, REQ-449)
@@ -1616,6 +1661,23 @@ Drill on 2026-11-29 (REQ-218): a dump of a database at migration 0005 restored i
 Drill with the scripts on 2026-11-29: a 21 KB dump of 3 runs and 12 steps took 1.3 s; `db:restore` refused without `--yes`, and with it the same counts came back and the smoke test passed (28 passed) 39.7 s after the restore started.
 
 Drill on 2026-11-27: a 32 KB dump of 20 runs, 66 steps and 3 approvals took 0.4 s. The same counts came back after the restore, and from `down -v` to a green smoke test (28 passed) took 23.5 s.
+
+## Knowledge bases
+
+Relay's Postgres image is `pgvector/pgvector` on Postgres 16 (REQ-475, D-1662). Migration 0105 creates the `vector` extension and the knowledge base tables.
+
+- **Turning bases on.** Set `RELAY_KNOWLEDGE_BASE=true` on the api (production profile only). `EMBEDDINGS_PROVIDER=mock` needs nothing and works offline, but matches words, not meaning. For real retrieval set `EMBEDDINGS_PROVIDER=openai`, `EMBEDDINGS_BASE_URL`, `EMBEDDINGS_MODEL` (for example `text-embedding-3-small`) (https only, since the key travels in a header) and `EMBEDDINGS_API_KEY` or `EMBEDDINGS_API_KEY_FILE`; a model already 1,536 long that refuses `dimensions` also needs `EMBEDDINGS_SEND_DIMENSIONS=false`. The api refuses to start with the flag on when the tables are missing. With the flag off, the `EMBEDDINGS_*` variables are not read at all.
+- **Changing the model.** A base keeps the model it was made with; uploads to it under another model are 409 `embedding_model_mismatch`. Make a new base and upload the documents again.
+- **Uploads failing with 502.** `embedding_upstream_failed` means the provider failed or the 120 s budget ran out; nothing was stored, so retry the same upload. The response names only the error code and HTTP status; the provider's own message is in the api log (`knowledge base embedding failed`, with `knowledge_base`). The same 502 covers a provider that answered with vectors Relay can't store (wrong length, non-finite or all zeros).
+- **The Prism showcase stack** (`compose.prism.yaml`) runs no Relay and keeps its Alpine image.
+
+- **An existing compose volume.** The old image was Alpine (musl), the new one is Debian (glibc), and the two sort text differently, so a text index built under the old image can miss rows. `migrate` notices a database made under a libc that reported no collation version, rebuilds its indexes once (`REINDEX DATABASE`; the system catalogs, which sort in C, are skipped), prints `rebuilding indexes of relay`, and records the version so it doesn't run again. In compose nothing is needed by hand: pull, then `docker compose up -d --wait`, since `api` and `worker` wait for `migrate`. Anywhere else, stop the api and worker before the first `migrate` on the new image: the rebuild blocks writes table by table, and gives up after waiting 30 s for a lock. Drill on 2026-12-08: a volume migrated under the old image with 14 workflows; under the new image before `migrate`, `amcheck` failed on `workflows_pkey` and a lookup by id found nothing; after `migrate`, 182 btree indexes checked clean and the lookup found its row.
+- **The rebuild is refused: not a superuser.** Only a superuser may record the version, so `migrate` stops before rebuilding anything and prints the commands. Run them as a superuser: `REINDEX DATABASE relay;` then `UPDATE pg_database SET datcollversion = pg_database_collation_actual_version(oid) WHERE datname = current_database();`, then migrate again.
+- **The rebuild fails on a unique index.** Rows written through an out-of-order index before the rebuild can hold duplicates the index never saw. Find them with the failing index's columns (`SELECT <cols>, count(*) FROM <table> GROUP BY 1 HAVING count(*) > 1`), keep the right row, and migrate again.
+- **Postgres without pgvector** (the graded profile on another image, or a managed database without the extension), or pgvector older than 0.8. Migration 0105 prints `pgvector is not installed on this server` (or `older than 0.8`) and skips the tables; every later migration still applies.
+- **A role that may not create extensions** (a managed database). pgvector isn't a trusted extension, so 0105 prints `this role may not create the vector extension` and skips the tables. Have an administrator run `CREATE EXTENSION vector;` in the Relay database, then, as the same login that runs `migrate` (so it owns the tables, as it owns the rest), run `psql -v ON_ERROR_STOP=1 -d relay -f packages/db/migrations/0105_knowledge_bases.sql`. `migrate` won't rerun 0105 on its own because it is recorded as applied.
+- **The retrieve step.** It needs `RELAY_EXT_CATALOG` as well. Turn `RELAY_KNOWLEDGE_BASE` on for the workers as well as the api, with the same `EMBEDDINGS_*` settings: a worker embeds each query with its own settings, and a base filled under another model fails the step with `knowledge_base_unavailable` (the message names both models). A worker with the flag on refuses to start without the tables (or when it can't check them; the line says which), and with both flags on the api refuses to start while a live worker lacks `retrieve_step`, so roll the workers first. A step that keeps failing with `upstream_*` is the embeddings provider; the run retries it as any read.
+- **Search quality.** The HNSW index uses pgvector's defaults (`m` 16, `ef_construction` 64) and `ef_search` 40; the search walks on past other bases' chunks up to `hnsw.max_scan_tuples` (20,000). Raise either only after measuring recall.
 
 ## Point-in-time recovery
 
