@@ -52,7 +52,7 @@ pnpm relay tail run_01J...                  # follow a run until it ends
 pnpm relay pull wf_order_fulfillment        # serving version to relay/workflows/<id>.json
 pnpm relay pull --all                       # every workflow, one file each
 pnpm relay diff relay/workflows/wf_order_fulfillment.json --exit-code
-pnpm relay test relay/workflows/wf_order_fulfillment.json --fixtures fixtures.json   # simulate, no server
+pnpm relay test relay/workflows/wf_order_fulfillment.json --fixtures fixtures.json   # simulate, no server; an "expect" in the file makes it a test case
 pnpm relay preview --base origin/main --out preview.md   # a PR's changed workflows: checks, diff, narration, test cases
 pnpm relay deploy relay/workflows/wf_order_fulfillment.json   # validate, update, publish
 pnpm relay run wf_order_fulfillment --input '{"order_id":"ord_1"}'
@@ -103,6 +103,7 @@ pnpm dlx "file:$PWD/apps/cli/dist/bundle/relay-cli-0.0.0.tgz" test my-workflow.j
 | `POST /sandbox/simulate` | Every profile (REQ-333): runs a definition on the engine's own code with fakes (recorded sends, a model that answers from `output_schema`, a virtual clock, scripted approvals) and answers JSON Lines, one event per step and an `end` line. Stores nothing and calls nothing; at most 4 at once per api process (429) |
 | `GET /runs/{id}/version` | Production profile only (REQ-374): `runs:read`; the version the run executes and the one its workflow serves now, either null when there is none |
 | `GET /runs/{id}/rerun/preview` | Production profile only (REQ-368): requires `runs:trigger` on the source run’s workflow. Returns the finished run’s side-effect lists, approval gates and possible repeat count without queuing work |
+| `POST /runs/{id}/acknowledge` | Production profile only (REQ-372): the operator grant cancel takes; marks a finished run as seen with one `acknowledged` audit row and answers `{run_id, acknowledged_at}`, the first time on every call. The run never changes. `GET /runs?unacknowledged=true` leaves acknowledged runs out |
 | `POST /runs/{id}/rerun` | Production profile only (REQ-230): body `{"confirm": true, "input"?: {...}, "version"?: "original" \| "current"}`; 202 with the new `run_id`, `rerun_of` and `workflow_version`. Only a finished run; the original never reopens |
 | `POST /bulk-actions/cancel`, `POST /bulk-actions/rerun`, `GET /bulk-actions/{id}`, `POST /bulk-actions/{id}/stop` | Production profile only (REQ-232): body `{"confirm": true, "filter": {...}, "expected_count"?: n}` (re-run also `"version"`), the filter taking the `GET /runs` names; 202 with `bulk_action_id` and `total`. The matched runs are frozen and worked in the background, one per transaction at a capped rate; `GET` shows progress, `stop` skips the rest |
 | `GET /audit-events`, `GET /audit-events/verify`, `GET /audit-events/export` | Production profile only, owners and admins, never an API key (REQ-215b): the audit trail newest first with a cursor and filters (`from`, `to`, `actorType`, `actorId`, `area`, `action`, `targetType`, `targetId`, `channel`, `outcome`), each event marked `sealed` once hashed; a chain check over a time range that names the first broken seal; the filtered events as JSON Lines or CSV (at most 50,000), an export that is itself audited |
