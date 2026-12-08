@@ -14,17 +14,61 @@ const { data, error } = await relay.POST('/workflows/{workflowId}/trigger', {
 
 Paths, parameters, bodies and responses are all typed, and an error status comes back as `error` rather than a throw.
 
-The `relay` CLI ([apps/cli](https://github.com/geopjinfo/relay-capstone/blob/main/apps/cli)) runs on the same client. It reads `RELAY_URL` and `RELAY_TOKEN`:
+The same package builds definitions in TypeScript (REQ-503). Nodes are keyed by id and edges by the same ids, so an edge to a missing node, or a `condition` without both branches, fails to compile. `ref()` writes a template path. Publish validation stays on the server:
+
+```ts
+import { approval, checkDefinition, condition, defineWorkflow, notify, ref, webhook } from '@relay/sdk';
+
+const amount = ref('trigger.body.amount_usd');
+const expenses = defineWorkflow({
+  id: 'wf_expenses', name: 'Expenses', entry: 'is_large', limits: { max_steps: 20 },
+  trigger: webhook({ secret: process.env.EXPENSES_HOOK_SECRET ?? '' }),
+  nodes: {
+    is_large: condition({ left: amount, op: 'greater_than', right: '100' }),
+    finance_gate: approval({ message: `Expense of $${amount}` }),
+    notice: notify({ channel: 'email', to: ref('trigger.body.employee_email'), message: `Approved: $${amount}` }),
+  },
+  edges: { is_large: { on_true: 'finance_gate', on_false: 'notice' }, finance_gate: 'notice' },
+});
+const { valid, errors } = await checkDefinition(relay, expenses);
+```
+
+`/workflows/validate` is served under the production profile only, and `checkDefinition` throws `RelayApiError` on any status other than 200, unlike the client's own calls. [packages/sdk/examples/pack-seeds.ts](https://github.com/geopjinfo/relay-capstone/blob/main/packages/sdk/examples/pack-seeds.ts) writes the four pack seeds this way, and a test holds them equal to the JSON.
+
+In production, owners and admins manage the roster under **Settings → Admin → Access → Members and roles**. Only owners can change ownership. Invitations bind a role to an email for 24 hours and return a token once. The recipient accepts through the API with a session from a verified OIDC sign-in. See [Workspace invitations in the runbook](Runbook#workspace-invitations).
+
+With `RELAY_WORKSPACE_PROJECTS=true` in production, a signed-in session reads `GET /organization`, `GET /workspace` and `GET /projects`, and filters `GET /workflows?project_id=` with or without paging. Workspace owners and admins rename the workspace, create, rename and delete projects, and move a workflow with `PUT /workflows/{workflowId}/project`. Renaming the organization also needs an organization owner or admin. Every workspace has a default project that can't be deleted, and new workflows land in it. Projects nest like folders up to five levels deep (`parent_id` on create and `PATCH /projects/{id}`), and `include_subprojects=true` widens the workflow filter to a whole subtree. Admins can also cap a member below admin inside a project with a project grant (`PUT /projects/{id}/grants/{userId}`). In the console, **Settings → Admin → Projects** shows the tree for admins to create, rename, move and delete projects and to set caps per project, and the workflows list opens a project as a folder. Each write is audited. See [Projects in the runbook](Runbook#projects).
+
+In production, a workspace owner or admin session can view quota values and their sources at `GET /settings/runtime` or `GET /settings/runtime/{key}`. Use `PUT /settings/runtime/{key}` with the observed version to update a quota. The API applies database changes without a restart and gives explicit env overrides precedence. The profile and rate limit window are read-only. Organization owners and admins set inherited values at `PUT /settings/org/{key}`; each setting says whether a workspace may override them, and every read names its source (`env`, `workspace`, `org` or `default`). `GET /settings/export` answers the workspace's own values as a settings document, and `POST /settings/import` diffs one (`apply: false`) or writes every change in one transaction with the observed versions (`apply: true`). `GET /settings/limits` lists every limit the api enforces (the three rate limits, their window, queue admission and the request body size) with its value, source, env variable and whether its flag has it on. See [Runtime quotas in the runbook](Runbook#rate-limits).
+
+The `relay` CLI ([apps/cli](https://github.com/geopjinfo/relay-capstone/blob/main/apps/cli)) runs on the same client. It reads `RELAY_URL` and `RELAY_TOKEN`, or the login `relay login` saved:
 
 ```bash
-export RELAY_TOKEN=<demo token or API key>
+echo "$RELAY_TOKEN" | pnpm relay login --url http://localhost:8080   # saved 0600, for that url only
 pnpm relay validate my-workflow.json        # publish's checks, nothing stored
 pnpm relay publish wf_order_fulfillment
 pnpm relay trigger wf_order_fulfillment --input '{"order_id":"ord_1"}' --tail
 pnpm relay tail run_01J...                  # follow a run until it ends
+pnpm relay pull wf_order_fulfillment        # serving version to relay/workflows/<id>.json
+pnpm relay pull --all                       # every workflow, one file each
+pnpm relay diff relay/workflows/wf_order_fulfillment.json --exit-code
+pnpm relay test relay/workflows/wf_order_fulfillment.json --fixtures fixtures.json   # simulate, no server
+pnpm relay deploy relay/workflows/wf_order_fulfillment.json   # validate, update, publish
+pnpm relay run wf_order_fulfillment --input '{"order_id":"ord_1"}'
+pnpm relay discover wf_chat_intake          # when to use a workflow, its input and examples
+pnpm relay settings export --out settings.yaml   # the workspace's own runtime settings
+pnpm relay settings import settings.yaml --apply # show the diff, then write it in one transaction
 ```
 
-Exit codes: 0 success, 1 refused or the run didn't succeed, 2 usage, 3 `tail` timed out. Versioning: the pack routes stay unprefixed and frozen, and v2 only adds routes and optional fields ([D-320](https://github.com/geopjinfo/relay-capstone/blob/main/DECISIONS.md)).
+Exit codes: 0 success, 1 refused or the run didn't succeed, 2 usage, 3 `tail` timed out, 4 `diff --exit-code` or `settings import --exit-code` found changes. Secrets stay `[Redacted]` in pulled files and diffs; a secret-only change needs `deploy --force`. To keep workflows in Git, commit `relay/relay.config.json` (`{"repository": "https://github.com/you/flows"}`) at the repository root: `deploy` of a committed file then sends its commit and links the workflow to the file, so the console shows it as managed in Git and refuses edits ([Workflows kept in Git](Runbook#workflows-kept-in-git)). Versioning: the pack routes stay unprefixed and frozen, and v2 only adds routes and optional fields ([D-320](https://github.com/geopjinfo/relay-capstone/blob/main/DECISIONS.md)).
+
+To use the CLI without the repo, build the single-file bundle and run it through `pnpm dlx`:
+
+```bash
+pnpm cli:bundle                              # apps/cli/dist/bundle: relay.mjs, package.json, licences
+(cd apps/cli/dist/bundle && pnpm pack)       # relay-cli-<version>.tgz
+pnpm dlx "file:$PWD/apps/cli/dist/bundle/relay-cli-0.0.0.tgz" test my-workflow.json   # dlx needs an absolute path
+```
 
 | Route | Does |
 |---|---|
@@ -36,22 +80,42 @@ Exit codes: 0 success, 1 refused or the run didn't succeed, 2 usage, 3 `tail` ti
 | `GET /runs`, `GET /runs/{runId}` | Run history, newest first with a cursor and filters (`status`, `trigger`, `errorCode`, `createdFrom`, `createdTo`, `idPrefix`); one run with its snapshot and full step trace, or `?steps=summary` without step payloads |
 | `GET /runs/{runId}/steps/{stepSeq}` | One step of a run in full |
 | `GET /stats` | Overview numbers for runs created in a window (default the last 24 hours): counts by status and trigger, success rate, p50/p95 duration, AI tokens, approvals pending, hourly or daily series |
+| `GET /stats/failures` | Dead-letter view with `RELAY_FAILURE_ROUTING` enabled in production (REQ-238). Groups failed runs by error code with counts, most recent failure time, workflow and run ids, and the number that got a handler run. Requires `runs:read` |
 | `POST /runs/{runId}/cancel` | 200 if no worker holds the run, 202 if one does, 409 if it already ended |
 | `GET /approvals?status=pending`, `GET /approvals/{id}` | Pending approvals (add `limit` or `cursor` for keyset pages); one approval |
 | `POST /approvals/{id}/approve`, `/reject` | Decide once; a second decision gets 409 `approval_already_decided` |
 | `GET /health`, `GET /ready` | Liveness; readiness, which checks Postgres |
 | `GET /ops/flags` | The api's `RELAY_PROFILE` and every feature flag with its value and source (`default` or `env`); behind the Bearer token, never on `/health` or `/ready` |
-| `POST /workflows/validate`, `GET /catalog` | Production profile only (REQ-222): publish's checks on a definition in the body, with nothing stored (`{valid, errors, warnings}`); the node catalogs publish validates against |
+| `POST /workflows/validate`, `GET /catalog` | Production profile only (REQ-222): publish's checks on a definition in the body, with nothing stored (`{valid, errors, warnings}`); the node catalogs publish validates against, plus a JSON Schema and plain labels per node and trigger for the builder (REQ-311) |
 | `GET /catalog/workflows` | Production profile only (REQ-621): published workflows a caller or agent can start, from their serving versions, with `usage` (when to use, input schema, examples), the trigger path, and whether a run can wait for approval, has side effects or calls a model; paged with `limit` and `cursor` |
+| `input_invalid` on triggers | Production profile (REQ-622): a manual trigger or hook whose workflow declares `usage.input_schema` answers 422 naming the first bad field as `trigger.body.<field>` and starts nothing |
 | `GET /workflows/{id}/versions`, `GET /workflows/{id}/versions/{version}`, `GET /workflows/{id}/diff?from&to`, `POST /workflows/{id}/versions/{version}/rollback` | Production profile only (REQ-221): version history newest first, one version (secret redacted), a structural diff between two versions or the draft, and rollback, which publishes an old version as the next one |
 | `GET /workflows/{id}/schedule`, `POST /workflows/{id}/schedule/pause`, `POST /workflows/{id}/schedule/resume` | Production profile only (REQ-233): a schedule trigger's cron, zone, policies, next and last fire; pause stops it, resume starts it again from now |
+| `GET /workflows/{id}/builder`, `PUT /workflows/{id}/builder/ui` | Production profile only (REQ-313): the workflow and its builder layout in one read; a save replaces the layout and needs `If-Match: <revision>` from the last read or save (0 for the first), else 409 `revision_conflict`. Never changes the definition, a version or a run |
+| `POST /workflows/{id}/builder/draft/compile` | Production profile, `NL_COMPILER_ENABLED` on (REQ-562): compiles a description into the builder draft at `If-Match: <revision>`; the workflow itself doesn't change until commit. A refusal writes nothing |
+| `GET`, `POST /workflows/{id}/comments`, `POST /workflows/{id}/comments/{threadId}/resolve`, `…/reopen` | Production with `RELAY_STEP_COMMENTS` (REQ-331): review threads on a workflow's steps, one level of replies, resolve and reopen, and `@email` mentions of workspace members. Takes `workflows:read`; at most 1,000 comments per workflow |
+| `GET`, `PUT`, `DELETE /workflows/{id}/builder/draft`, `POST /workflows/{id}/builder/draft/commit` | Production profile only (REQ-314): the builder's autosaved draft, saved with `If-Match: <revision>` (0 to start) and never written to the workflow until commit, which applies it as `PUT /workflows/{id}` would (409 `workflow_changed` if the workflow changed after the draft started) |
+| `PUT`, `DELETE /workflows/{id}/builder/presence`, `PUT /workflows/{id}/builder/lock` | Production with `RELAY_BUILDER_PRESENCE` (REQ-330): an open builder tab's heartbeat listing who else has the workflow open, and a 30-second soft edit lock that a second editor can take over; saves never read it |
+| `GET`, `POST /workflows/{id}/samples`, `GET`, `PUT`, `DELETE /workflows/{id}/samples/{sampleId}`, `PUT`, `DELETE /workflows/{id}/pins/{nodeId}` | Production profile only (REQ-334): the builder's named trigger samples and per-step pinned outputs, kept 30 days after the last save, at most 50 per workflow. Reading one sample's data takes `runs:read`. Test data only; no run reads them |
+| `POST /workflows/{id}/sample-captures`, `GET /workflows/{id}/sample-captures/{captureId}`, `POST /capture/{token}` | Production profile with `RELAY_SAMPLE_CAPTURE` (REQ-336): a single-use, ten-minute capture address whose one JSON request becomes a trigger sample. The token is shown once, kept only as a hash and never logged; the capture starts no run |
+| `GET /templates`, `GET /templates/{id}`, `GET /templates/{id}/thumbnail`, `POST /templates/{id}/simulate`, `POST /templates/{id}/instantiate` | Production profile with `RELAY_TEMPLATES` on (REQ-341): the checked-in templates, filtered by `q`, `trigger` or `uses`; one with its definition (secrets as placeholders) and SVG thumbnail; a named sample simulated as JSON Lines; and a draft made through the normal create path (`workflows:write`), moving to `_2`, `_3` on a taken id. A generated webhook secret is returned once. Reads and simulate need `workflows:read` |
+| `POST /sandbox/simulate` | Every profile (REQ-333): runs a definition on the engine's own code with fakes (recorded sends, a model that answers from `output_schema`, a virtual clock, scripted approvals) and answers JSON Lines, one event per step and an `end` line. Stores nothing and calls nothing; at most 4 at once per api process (429) |
+| `GET /runs/{id}/rerun/preview` | Production profile only (REQ-368): requires `runs:trigger` on the source run’s workflow. Returns the finished run’s side-effect lists, approval gates and possible repeat count without queuing work |
 | `POST /runs/{id}/rerun` | Production profile only (REQ-230): body `{"confirm": true, "input"?: {...}, "version"?: "original" \| "current"}`; 202 with the new `run_id`, `rerun_of` and `workflow_version`. Only a finished run; the original never reopens |
 | `POST /bulk-actions/cancel`, `POST /bulk-actions/rerun`, `GET /bulk-actions/{id}`, `POST /bulk-actions/{id}/stop` | Production profile only (REQ-232): body `{"confirm": true, "filter": {...}, "expected_count"?: n}` (re-run also `"version"`), the filter taking the `GET /runs` names; 202 with `bulk_action_id` and `total`. The matched runs are frozen and worked in the background, one per transaction at a capped rate; `GET` shows progress, `stop` skips the rest |
 | `GET /audit-events`, `GET /audit-events/verify`, `GET /audit-events/export` | Production profile only, owners and admins, never an API key (REQ-215b): the audit trail newest first with a cursor and filters (`from`, `to`, `actorType`, `actorId`, `area`, `action`, `targetType`, `targetId`, `channel`, `outcome`), each event marked `sealed` once hashed; a chain check over a time range that names the first broken seal; the filtered events as JSON Lines or CSV (at most 50,000), an export that is itself audited |
+| `GET /approvals/decisions`, `GET /approvals/decisions/export` | Production profile only, `approvals:read` (REQ-371): decided approvals newest first, filtered by `decider`, `workflowId`, `outcome`, `from` and `to`, with a cursor; the export is the same as CSV (at most 10,000 rows, formula cells escaped) and is audited. |
+| `GET /ai/requests` | Production profile with `RELAY_AI_GATEWAY` on, every workspace role, never an API key (REQ-419): the AI gateway's calls newest first with a cursor and filters (`from`, `to`, `route`, `connection`, `model`, `status`, `fallback`, `trace_id`, `run_id`, `step_seq`). Usage, cost and the step link per call, never prompt or answer text |
 | `GET /settings/retention`, `PUT /settings/retention` | Production profile only, owners and admins, never an API key (REQ-267): `{"run_retention_days": 1..3650 \| null}`, null (the default) keeping every run. The api deletes finished runs older than that, with their steps and approvals, in batches as the purge role; audit events are kept |
 | `POST /runs/{id}/erase`, `POST /data/erasure` | Production profile only, owners and admins, never an API key (REQ-267): erase one finished run now (`{"confirm": true}`), or the finished runs whose stored data mentions a person (`{"subject": "lena@example.com", "confirm": true}`, one batch per call, repeat while `more`). Deleted as the purge role; the subject is never stored |
 
 The routes from the provided [API_CONTRACT.md](https://github.com/geopjinfo/relay-capstone/blob/main/pack/docs/API_CONTRACT.md) keep its paths and shapes, unversioned at the root.
+
+With `RELAY_WEBHOOKS=true` in production, owners and admins can subscribe an endpoint to run events from Settings → Admin → Outbound webhooks or through `/webhooks`. The Standard Webhooks sender retries delivery with the same `webhook-id` so receivers can deduplicate. See [Outbound webhooks](Runbook#outbound-webhooks).
+
+With `RELAY_FAILURE_ROUTING=true` in production, set `"on_failure": {"workflow_id": "wf_handler"}` on a workflow and publish it. The named workflow uses `"trigger": {"type": "on_failure"}`. Failed runs send their details to the handler once. See [Failure routing](Runbook#failure-routing).
+
+With `RELAY_AI_INPUT_GUARD=true` in production, set `"guards": {"ai_input": "record"}` or `"block"` on a workflow. Its `ai` steps then check the text their templates pull in against fixed injection rules. `block` fails a flagged step as `ai_input_flagged` before the model is called. The run trace shows the verdict as the step's `guard`.
 
 - Auth: `Authorization: Bearer <RELAY_DEMO_TOKEN>` on every route except `/hooks`, `/health`, `/ready`, `/docs` and the console's static files.
 - Errors: always `{"error": {"code", "message"}}`. The codes are listed in `/docs`.
