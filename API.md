@@ -53,6 +53,7 @@ pnpm relay pull wf_order_fulfillment        # serving version to relay/workflows
 pnpm relay pull --all                       # every workflow, one file each
 pnpm relay diff relay/workflows/wf_order_fulfillment.json --exit-code
 pnpm relay test relay/workflows/wf_order_fulfillment.json --fixtures fixtures.json   # simulate, no server
+pnpm relay preview --base origin/main --out preview.md   # a PR's changed workflows: checks, diff, narration, test cases
 pnpm relay deploy relay/workflows/wf_order_fulfillment.json   # validate, update, publish
 pnpm relay run wf_order_fulfillment --input '{"order_id":"ord_1"}'
 pnpm relay discover wf_chat_intake          # when to use a workflow, its input and examples
@@ -60,7 +61,7 @@ pnpm relay settings export --out settings.yaml   # the workspace's own runtime s
 pnpm relay settings import settings.yaml --apply # show the diff, then write it in one transaction
 ```
 
-Exit codes: 0 success, 1 refused or the run didn't succeed, 2 usage, 3 `tail` timed out, 4 `diff --exit-code` or `settings import --exit-code` found changes. Secrets stay `[Redacted]` in pulled files and diffs; a secret-only change needs `deploy --force`. To keep workflows in Git, commit `relay/relay.config.json` (`{"repository": "https://github.com/you/flows"}`) at the repository root: `deploy` of a committed file then sends its commit and links the workflow to the file, so the console shows it as managed in Git and refuses edits ([Workflows kept in Git](Runbook#workflows-kept-in-git)). Versioning: the pack routes stay unprefixed and frozen, and v2 only adds routes and optional fields ([D-320](https://github.com/geopjinfo/relay-capstone/blob/main/DECISIONS.md)).
+Exit codes: 0 success, 1 refused or the run didn't succeed, 2 usage, 3 `tail` timed out, 4 `diff --exit-code` or `settings import --exit-code` found changes. Secrets stay `[Redacted]` in pulled files and diffs; a secret-only change needs `deploy --force`. To keep workflows in Git, commit `relay/relay.config.json` (`{"repository": "https://github.com/you/flows"}`) at the repository root: `deploy` of a committed file then sends its commit and links the workflow to the file, so the console shows it as managed in Git and refuses edits ([Workflows kept in Git](Runbook#workflows-kept-in-git)). On pull requests, the `relay-preview` Action comments with what each changed workflow now does, whether publish would accept it, and its simulated test cases, with no server and no secret ([Pull request previews](Runbook#pull-request-previews)). Versioning: the pack routes stay unprefixed and frozen, and v2 only adds routes and optional fields ([D-320](https://github.com/geopjinfo/relay-capstone/blob/main/DECISIONS.md)).
 
 To use the CLI without the repo, build the single-file bundle and run it through `pnpm dlx`:
 
