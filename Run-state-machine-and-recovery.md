@@ -18,7 +18,7 @@ stateDiagram-v2
   cancelled --> [*]
 ```
 
-A delay or a retry wait keeps the run `running` with no worker holding it. Going over `max_steps` ends `failed` with `max_steps_exceeded` and a message naming the cap; a rejected approval and a cancel both end `cancelled`. Details: [SAD.md section 8](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#8-run-state-machine).
+A delay or a retry wait keeps the run `running` with no worker holding it. Going over `max_steps` ends `failed` with `max_steps_exceeded` and a message naming the cap; a rejected approval and a cancel both end `cancelled`. Details: [SAD.md section 8](https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#8-run-state-machine).
 
 
 ## Exactly-once recovery approach
@@ -53,4 +53,4 @@ What it proved on core compose ([verification report section 2](Verification-rep
 | `docker kill` with the shipment call in flight | 0 | 1 | reclaimed 19.7 s after the kill |
 | Harness: killed right after each of the 3 side-effect calls | 0 | 1 each | one lease TTL |
 
-`duplication_check.py` exited 0 every time. Full design: [SAD.md section 9c](https://github.com/geopjinfo/relay-capstone/blob/main/docs/architecture/SAD.md#9c-side-effect-crash-window-reclaim-the-exactly-once-recovery-approach).
+`duplication_check.py` exited 0 every time. The same kills ran again on main from a fresh clone on 2026-12-09 with the same outcome: 0 duplicates, and the in-flight kill reclaimed 18.9 s after the kill with 1 replay ([verification report section 12](Verification-report#12-final-deliverable-run-2026-12-09)). Full design: [SAD.md section 9c](https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#9c-side-effect-crash-window-reclaim-the-exactly-once-recovery-approach).

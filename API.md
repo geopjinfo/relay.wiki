@@ -1,6 +1,6 @@
-Interactive docs: Swagger UI at [`/docs`](http://localhost:8080/docs) and the OpenAPI JSON at `/docs/json`, generated from the route schemas and served without auth. The committed snapshot is [apps/api/openapi.json](https://github.com/geopjinfo/relay-capstone/blob/main/apps/api/openapi.json); a test fails when the routes drift from it, and `pnpm openapi:update` rewrites it.
+Interactive docs: Swagger UI at [`/docs`](http://localhost:8080/docs) and the OpenAPI JSON at `/docs/json`, generated from the route schemas and served without auth. The committed snapshot is [apps/api/openapi.json](https://github.com/geopjinfo/relay/blob/main/apps/api/openapi.json); a test fails when the routes drift from it, and `pnpm openapi:update` rewrites it.
 
-The production profile's document is committed as [apps/api/openapi.production.json](https://github.com/geopjinfo/relay-capstone/blob/main/apps/api/openapi.production.json), and `@relay/sdk` ([packages/sdk](https://github.com/geopjinfo/relay-capstone/blob/main/packages/sdk)) is a typed client generated from it with openapi-typescript and openapi-fetch:
+The production profile's document is committed as [apps/api/openapi.production.json](https://github.com/geopjinfo/relay/blob/main/apps/api/openapi.production.json), and `@relay/sdk` ([packages/sdk](https://github.com/geopjinfo/relay/blob/main/packages/sdk)) is a typed client generated from it with openapi-typescript and openapi-fetch:
 
 ```ts
 import { createRelayClient } from '@relay/sdk';
@@ -33,7 +33,7 @@ const expenses = defineWorkflow({
 const { valid, errors } = await checkDefinition(relay, expenses);
 ```
 
-`/workflows/validate` is served under the production profile only, and `checkDefinition` throws `RelayApiError` on any status other than 200, unlike the client's own calls. To use the SDK in a project outside this repo, `pnpm sdk:pack` writes a tarball to `dist/sdk` that any package manager installs; see [packages/sdk/README.md](https://github.com/geopjinfo/relay-capstone/blob/main/packages/sdk/README.md). [packages/sdk/examples/pack-seeds.ts](https://github.com/geopjinfo/relay-capstone/blob/main/packages/sdk/examples/pack-seeds.ts) writes the four pack seeds this way, and a test holds them equal to the JSON.
+`/workflows/validate` is served under the production profile only, and `checkDefinition` throws `RelayApiError` on any status other than 200, unlike the client's own calls. To use the SDK in a project outside this repo, `pnpm sdk:pack` writes a tarball to `dist/sdk` that any package manager installs; see [packages/sdk/README.md](https://github.com/geopjinfo/relay/blob/main/packages/sdk/README.md). [packages/sdk/examples/pack-seeds.ts](https://github.com/geopjinfo/relay/blob/main/packages/sdk/examples/pack-seeds.ts) writes the four pack seeds this way, and a test holds them equal to the JSON.
 
 In production, owners and admins manage the roster under **Settings → Admin → Access → Members and roles**. Only owners can change ownership. Invitations bind a role to an email for 24 hours and return a token once. The recipient accepts through the API with a session from a verified OIDC sign-in. See [Workspace invitations in the runbook](Runbook#workspace-invitations).
 
@@ -41,7 +41,7 @@ With `RELAY_WORKSPACE_PROJECTS=true` in production, a signed-in session reads `G
 
 In production, a workspace owner or admin session can view quota values and their sources at `GET /settings/runtime` or `GET /settings/runtime/{key}`. Use `PUT /settings/runtime/{key}` with the observed version to update a quota. The API applies database changes without a restart and gives explicit env overrides precedence. The profile and rate limit window are read-only. Organization owners and admins set inherited values at `PUT /settings/org/{key}`; each setting says whether a workspace may override them, and every read names its source (`env`, `workspace`, `org` or `default`). `GET /settings/export` answers the workspace's own values as a settings document, and `POST /settings/import` diffs one (`apply: false`) or writes every change in one transaction with the observed versions (`apply: true`). `GET /settings/limits` lists every limit the api enforces (the three rate limits, their window, queue admission and the request body size) with its value, source, env variable and whether its flag has it on. See [Runtime quotas in the runbook](Runbook#rate-limits).
 
-The `relay` CLI ([apps/cli](https://github.com/geopjinfo/relay-capstone/blob/main/apps/cli)) runs on the same client. It reads `RELAY_URL` and `RELAY_TOKEN`, or the login `relay login` saved:
+The `relay` CLI ([apps/cli](https://github.com/geopjinfo/relay/blob/main/apps/cli)) runs on the same client. It reads `RELAY_URL` and `RELAY_TOKEN`, or the login `relay login` saved:
 
 ```bash
 echo "$RELAY_TOKEN" | pnpm relay login --url http://localhost:8080   # saved 0600, for that url only
@@ -64,7 +64,7 @@ pnpm relay settings export --out settings.yaml   # the workspace's own runtime s
 pnpm relay settings import settings.yaml --apply # show the diff, then write it in one transaction
 ```
 
-Exit codes: 0 success, 1 refused or the run didn't succeed, 2 usage, 3 `tail` timed out, 4 `diff --exit-code` or `settings import --exit-code` found changes. Secrets stay `[Redacted]` in pulled files and diffs; a secret-only change needs `deploy --force`. To keep workflows in Git, commit `relay/relay.config.json` (`{"repository": "https://github.com/you/flows"}`) at the repository root: `deploy` of a committed file then sends its commit and links the workflow to the file, so the console shows it as managed in Git and refuses edits ([Workflows kept in Git](Runbook#workflows-kept-in-git)). On pull requests, the `relay-preview` Action comments with what each changed workflow now does, whether publish would accept it, and its simulated test cases, with no server and no secret ([Pull request previews](Runbook#pull-request-previews)). Versioning: the pack routes stay unprefixed and frozen, and v2 only adds routes and optional fields ([D-320](https://github.com/geopjinfo/relay-capstone/blob/main/DECISIONS.md)).
+Exit codes: 0 success, 1 refused or the run didn't succeed, 2 usage, 3 `tail` timed out, 4 `diff --exit-code` or `settings import --exit-code` found changes. Secrets stay `[Redacted]` in pulled files and diffs; a secret-only change needs `deploy --force`. To keep workflows in Git, commit `relay/relay.config.json` (`{"repository": "https://github.com/you/flows"}`) at the repository root: `deploy` of a committed file then sends its commit and links the workflow to the file, so the console shows it as managed in Git and refuses edits ([Workflows kept in Git](Runbook#workflows-kept-in-git)). On pull requests, the `relay-preview` Action comments with what each changed workflow now does, whether publish would accept it, and its simulated test cases, with no server and no secret ([Pull request previews](Runbook#pull-request-previews)). Versioning: the pack routes stay unprefixed and frozen, and v2 only adds routes and optional fields ([D-320](https://github.com/geopjinfo/relay/blob/main/DECISIONS.md)).
 
 To use the CLI without the repo, build the single-file bundle and run it through `pnpm dlx`:
 
@@ -119,7 +119,7 @@ pnpm dlx "file:$PWD/apps/cli/dist/bundle/relay-cli-0.0.0.tgz" test my-workflow.j
 | `GET /settings/retention`, `PUT /settings/retention` | Production profile only, owners and admins, never an API key (REQ-267): `{"run_retention_days": 1..3650 \| null}`, null (the default) keeping every run. The api deletes finished runs older than that, with their steps and approvals, in batches as the purge role; audit events are kept |
 | `POST /runs/{id}/erase`, `POST /data/erasure` | Production profile only, owners and admins, never an API key (REQ-267): erase one finished run now (`{"confirm": true}`), or the finished runs whose stored data mentions a person (`{"subject": "lena@example.com", "confirm": true}`, one batch per call, repeat while `more`). Deleted as the purge role; the subject is never stored |
 
-The routes from the provided [API_CONTRACT.md](https://github.com/geopjinfo/relay-capstone/blob/main/pack/docs/API_CONTRACT.md) keep its paths and shapes, unversioned at the root.
+The routes from the provided [API_CONTRACT.md](https://github.com/geopjinfo/relay/blob/main/pack/docs/API_CONTRACT.md) keep its paths and shapes, unversioned at the root.
 
 With `RELAY_WEBHOOKS=true` in production, owners and admins can subscribe an endpoint to run events from Settings → Admin → Outbound webhooks or through `/webhooks`. The Standard Webhooks sender retries delivery with the same `webhook-id` so receivers can deduplicate. See [Outbound webhooks](Runbook#outbound-webhooks).
 
