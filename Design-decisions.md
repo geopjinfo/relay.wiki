@@ -2,7 +2,7 @@ Every decision, with its reason and trade-off, is in [DECISIONS.md](https://gith
 
 | | Decision |
 |---|---|
-| D-001 | Relay is the graded core; add-ons stay outside the engine and are off by default |
+| D-001 | Relay is the core; add-ons stay outside the engine and are off by default |
 | D-002 | Postgres is the store and the queue (`SELECT ... FOR UPDATE SKIP LOCKED`), no broker |
 | D-632 | [ADR-0008](https://github.com/geopjinfo/relay/blob/main/docs/adr/0008-queue-and-scaling.md) keeps Postgres as the job queue and scales workers on due and leased jobs |
 | D-003 | Leases with a fencing token (`lease_version`) |

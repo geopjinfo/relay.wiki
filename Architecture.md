@@ -1,4 +1,4 @@
-The full design is [docs/architecture/SAD.md](https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md). This is the short version for a reviewer.
+The full design is [docs/architecture/SAD.md](https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md). This is the short version.
 
 **Context.** Relay sits between the people and callers who start and approve work, and the two outside systems it calls: the mock world (email, chat, orders, shipments) and an AI provider.
 
@@ -31,7 +31,7 @@ flowchart TB
 2. Persist the step and its key `{run_id}:{step_seq}` before the call, and reuse the key on every re-send (D-004).
 3. Every write checks the lease's fencing token, `lease_version` (D-003), so a stalled worker can't overwrite progress.
 4. The approval gate is a database check, not a prompt (D-006).
-5. Every graded behaviour reproduces offline on the pack's mocks and an in-process fake model (D-010).
+5. Every behaviour reproduces offline on the mocks and an in-process fake model (D-010).
 
 Where to read more: engine internals in SAD section 6, data model and data governance in section 7, crash windows in sections 9 and 10, security in 11 and 13.1.7, observability in 12, quality targets in 2, risks in 18.
 
@@ -48,14 +48,14 @@ Local Docker Compose. Ports are published on `127.0.0.1` only, and every image i
 | `api` | core | 8080 | REST, webhook, console under `/console/`, `/docs` |
 | `worker` | core | internal metrics only | Runs the steps; scale with `--scale worker=2` |
 | `site` | site | 8085 | The landing page, static files behind Caddy (`--profile site`) |
-| `jaeger` | addons | 16686, 4318 | Tracing UI and OTLP, with `OTEL_ENABLED=true`; a captured trace and the worker's metrics are in the [verification report](Verification-report#observability-snapshot) |
-| `prometheus`, `grafana`, `loki`, `alloy` | observability | 9090, 3000 | SLOs, burn-rate alerts, the "Relay overview" dashboard and 7 days of shipped logs (REQ-273); set `GRAFANA_ADMIN_PASSWORD` first ([RUNBOOK](Runbook#slos-and-alerts)) |
+| `jaeger` | addons | 16686, 4318 | Tracing UI and OTLP, with `OTEL_ENABLED=true`; a captured trace and the worker's metrics are in the [verification report](https://github.com/geopjinfo/relay/blob/main/docs/verification-report.md#observability-snapshot) |
+| `prometheus`, `grafana`, `loki`, `alloy` | observability | 9090, 3000 | SLOs, burn-rate alerts, the "Relay overview" dashboard and 7 days of shipped logs; set `GRAFANA_ADMIN_PASSWORD` first ([RUNBOOK](Runbook#slos-and-alerts)) |
 
 The full diagram and which env each container gets are in [SAD.md section 13](https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#deployment-view).
 
 ### Tenancy
 
-One build serves one org or many. `RELAY_TENANCY=single`, the default, is the install described above: one org (`org_default`) with one workspace (`ws_default`), and the graded profile only ever runs this way. `RELAY_TENANCY=multi` serves many orgs from the same api, workers and Postgres: the org is the account, plan and billing boundary, the workspace is the isolation boundary that row-level security enforces, an API key acts in its own workspace, a signed-in request names its workspace in `X-Relay-Workspace`, and another tenant's resources answer 404 ([ADR-0012](https://github.com/geopjinfo/relay/blob/main/docs/adr/0012-tenancy-model.md)).
+One build serves one org or many. `RELAY_TENANCY=single`, the default, is the install described above: one org (`org_default`) with one workspace (`ws_default`), and the `graded` profile only ever runs this way. `RELAY_TENANCY=multi` serves many orgs from the same api, workers and Postgres: the org is the account, plan and billing boundary, the workspace is the isolation boundary that row-level security enforces, an API key acts in its own workspace, a signed-in request names its workspace in `X-Relay-Workspace`, and another tenant's resources answer 404 ([ADR-0012](https://github.com/geopjinfo/relay/blob/main/docs/adr/0012-tenancy-model.md)).
 
 Multi mode needs the production profile and refuses to start without an api database login that RLS holds, the SSRF guard on with no allowlist, and an email sender, or with the demo token or the hosted trial on. Turn it on with `docker compose -f compose.yaml -f compose.multi.yaml up -d --wait`, or `deploy/helm/relay/values-multi.yaml` on Kubernetes, after setting what [RUNBOOK, Multi mode](Runbook#multi-mode) lists. People sign up into a personal org or join from an invite, org owners add workspaces and members, plan limits apply per org, and a platform operator can override an org's limits or suspend it. How it is built: [SAD, Tenancy in multi mode](https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#tenancy-in-multi-mode-v3-adr-0012). Running it, limits, troubleshooting and upgrading: [RUNBOOK, Multi-mode operations](Runbook#multi-mode-operations). Per-tenant numbers: [CAPACITY.md](Throughput-and-capacity#per-tenant-numbers).
 

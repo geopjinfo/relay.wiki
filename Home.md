@@ -1,5 +1,5 @@
 <p align="center">
-  <img alt="Relay: durable AI workflows that survive kill -9" src="https://raw.githubusercontent.com/geopjinfo/relay/main/docs/assets/banner.svg" width="100%">
+  <img alt="Relay: automate the work that can't go wrong twice" src="https://raw.githubusercontent.com/geopjinfo/relay/main/docs/assets/banner.svg" width="100%">
 </p>
 
 <p align="center">
@@ -19,7 +19,9 @@
 <p align="center">
   <a href="Home#quickstart"><b>Quickstart</b></a> ·
   <a href="Home#features"><b>Features</b></a> ·
-  <a href="Home#for-reviewers"><b>For reviewers</b></a> ·
+  <a href="Use-cases"><b>Use cases</b></a> ·
+  <a href="Security"><b>Security</b></a> ·
+  <a href="Home#price"><b>Price</b></a> ·
   <a href="API"><b>API</b></a> ·
   <a href="Architecture"><b>Architecture</b></a> ·
   <a href="Run-state-machine-and-recovery#exactly-once-recovery-approach"><b>Recovery</b></a> ·
@@ -32,7 +34,7 @@
 <!-- claim: readme-intro -->
 Relay runs AI workflows for refunds, payouts, deploys, onboarding and support. You build a workflow from typed steps, start it from a webhook, a schedule or a button, and Relay saves every step as it runs. If a server dies mid-run, another worker picks up where it stopped and sends the same step key, so a service that honours it acts once. People approve what matters, and the engine won't run a gated step without that approval. AI steps can only pick from the options you define, and their answers are checked before anything uses them. [Proof](https://github.com/geopjinfo/relay/blob/main/docs/proof.md#claim-readme-intro)
 
-Relay is open source (Apache-2.0) and free to self-host. It needs Postgres and nothing else: no broker, no separate scheduler. See it at [relay.georgepj.me](https://relay.georgepj.me).
+Relay is open source and free to self-host, plus a free hosted trial. It needs Postgres and nothing else: no broker, no separate scheduler. See it at [relay.georgepj.me](https://relay.georgepj.me).
 
 ## Quickstart
 
@@ -49,7 +51,7 @@ That starts Postgres, the api, a worker and offline stand-ins for the outside se
 ## Features
 
 - **Build without code.** A visual builder with a plain-language Simple view and a Developer view, or describe the workflow in English and edit the draft.
-- **Test before it's live.** Run a workflow in the simulator on sample data and see every step's input and output before you publish.
+- **Test before it goes live.** Run a workflow in the simulator on sample data and see every step's input and output before you publish.
 - **Approvals where people are.** One inbox, a phone-sized approval card, Slack and Teams buttons, with policies, forms and expiry on each gate.
 - **AI that stays in bounds.** Output is checked against your schema and enums, gets one repair try, then fails the step. Injection tests run against the support workflow, and the agent loop has a hard step budget.
 - **Your keys, your spend.** An AI gateway with your own provider keys, budgets, routing and the cost of every run.
@@ -68,19 +70,12 @@ The core engine runs fully offline with `docker compose up`. The production prof
 
 [Proof](https://github.com/geopjinfo/relay/blob/main/docs/proof.md#claim-readme-features)
 
-## For reviewers
+## Price
 
-Every graded section is below, unchanged in substance: [Setup](Setup), [API documentation](API), [Architecture](Architecture), [Design decisions](Design-decisions), [Run state machine](Run-state-machine-and-recovery), [Exactly-once recovery approach](Run-state-machine-and-recovery#exactly-once-recovery-approach) and [Known limitations](Verification-and-limitations#known-limitations). The [verification report](Verification-report) has the smoke output and the duplication count after a live kill-and-resume, and [docs/DEMO.md](Demo) is the scripted demo the video follows. `pnpm gate:graded` reruns the whole graded gate in one command. The hosted demo console is at [relay.georgepj.me/console](https://relay.georgepj.me/console/); its sign-in is provided with the submission.
+**Open source and free to self-host, plus a free hosted trial**
 
-It's a pnpm TypeScript monorepo on Postgres 16. The graded core is `apps/api` (Fastify), `apps/worker`, `apps/console` (React), `packages/engine`, `packages/db`, `packages/contract` and `packages/clients`; the CLI, the SDK, the add-ons and the other packages sit beside it under `apps/` and `packages/`. The provided pack (contract, seeds, mock world, mock LLM, smoke test) is in [pack/](https://github.com/geopjinfo/relay/tree/main/pack/), unedited.
-
-<!-- claim: readme-stats -->
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/geopjinfo/relay/main/docs/assets/stats-dark.svg">
-  <img alt="0 duplicate effects after a live kill -9 drill, 28 of 28 pack smoke checks, 53 of 53 Must Have requirements with a test, 87 s from a fresh clone to a green smoke test" src="https://raw.githubusercontent.com/geopjinfo/relay/main/docs/assets/stats-light.svg" width="100%">
-</picture>
-
-The numbers come from the [verification report](Verification-report), recorded on core compose for the `v1.0-graded` tag. [Proof](https://github.com/geopjinfo/relay/blob/main/docs/proof.md#claim-readme-stats)
+- **Self-host, free.** Apache-2.0: use it, change it and run it yourself. Runs with Docker Compose on your own servers, on Postgres alone. No licence key and no seat count. [Set it up](Setup).
+- **Hosted trial, free.** Runs the showcase workflows against stand-in services, with nothing to install. Shows an email outage and Recover; the kill drill stays on your own machine. The trial console is at [relay.georgepj.me/console](https://relay.georgepj.me/console/); sign-in is shared on request.
 
 ## How a run moves
 
@@ -95,16 +90,17 @@ Each step has a detailed section below: [API documentation](API) for the routes,
 
 | Page | What's in it |
 |---|---|
+| [Use cases](Use-cases) | Finance, support and IT work to start from, and what ops teams and developers each get |
+| [Security](Security) | Audit log, roles, secrets, the SSRF guard and where your data lives |
 | [Setup](Setup) | Install, run, the checks, the console and the seeded demo workflows |
 | [API](API) | Routes, auth and a first request |
 | [Architecture](Architecture) | Context, containers, deployment and a map of the design document |
 | [Design decisions](Design-decisions) | The decisions that shape the engine |
 | [Run state machine and recovery](Run-state-machine-and-recovery) | Run states, and the exactly-once recovery approach |
-| [Verification and limitations](Verification-and-limitations) | What's been proved, and what Relay doesn't do yet |
+| [Limits](Limits) | Throughput, capacity and what Relay doesn't do yet |
+| [Questions](Questions) | Crashes, the AI, your data and hosting it yourself |
 | [Glossary](Glossary) | Terms used across the docs |
 | [Runbook](Runbook) | What to check and do when something misbehaves |
-| [Demo](Demo) | The scripted demo, scene by scene |
-| [Verification report](Verification-report) | Every check and drill with its numbers |
 | [Throughput and capacity](Throughput-and-capacity) | What one deployment sustains, daily capacity and how to size workers |
 
 ## Docs in the repo
@@ -115,17 +111,15 @@ The wiki is a reading copy, rebuilt from main at each gate exit. The repo docs a
 |---|---|
 | [docs/architecture/SAD.md](https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md) | How it's built, with open decisions and risks |
 | [docs/architecture/addons.md](https://github.com/geopjinfo/relay/blob/main/docs/architecture/addons.md) | The add-ons: triage corpus, NL compiler, Prism-lite, MCP server and TrustDesk |
-| [specs/requirements.md](https://github.com/geopjinfo/relay/blob/main/specs/requirements.md) and [docs/traceability.md](https://github.com/geopjinfo/relay/blob/main/docs/traceability.md) | Requirements and which test proves each |
 | [DECISIONS.md](https://github.com/geopjinfo/relay/blob/main/DECISIONS.md) | Why we chose what we chose |
 | [docs/CODING_STANDARDS.md](https://github.com/geopjinfo/relay/blob/main/docs/CODING_STANDARDS.md) and [docs/PLAYBOOK.md](https://github.com/geopjinfo/relay/blob/main/docs/PLAYBOOK.md) | How code is written, and how we work |
 | [docs/RUNBOOK.md](Runbook) | What to do when something goes wrong |
 | [docs/CAPACITY.md](Throughput-and-capacity) | Throughput, daily capacity and how to size workers |
 | [EXPERIMENTS.md](https://github.com/geopjinfo/relay/blob/main/EXPERIMENTS.md) and [CHANGELOG.md](https://github.com/geopjinfo/relay/blob/main/CHANGELOG.md) | Measurements, and what changed |
-| [pack/](https://github.com/geopjinfo/relay/tree/main/pack/) | The provided contract, data and scripts, never edited |
 
 ## License
 
-Apache License 2.0, see [LICENSE](https://github.com/geopjinfo/relay/blob/main/LICENSE) and [NOTICE](https://github.com/geopjinfo/relay/blob/main/NOTICE). `pack/` is third-party course material, copied unchanged, and isn't covered by it. Dependencies and their licences are in [THIRD_PARTY_NOTICES.md](https://github.com/geopjinfo/relay/blob/main/THIRD_PARTY_NOTICES.md), and [CONTRIBUTING.md](https://github.com/geopjinfo/relay/blob/main/CONTRIBUTING.md) covers how to contribute. `relay --version` prints the licence too.
+Apache License 2.0, see [LICENSE](https://github.com/geopjinfo/relay/blob/main/LICENSE) and [NOTICE](https://github.com/geopjinfo/relay/blob/main/NOTICE). `pack/` is third-party material, copied unchanged, and isn't covered by it. Dependencies and their licences are in [THIRD_PARTY_NOTICES.md](https://github.com/geopjinfo/relay/blob/main/THIRD_PARTY_NOTICES.md), and [CONTRIBUTING.md](https://github.com/geopjinfo/relay/blob/main/CONTRIBUTING.md) covers how to contribute. `relay --version` prints the licence too.
 
 <br>
 

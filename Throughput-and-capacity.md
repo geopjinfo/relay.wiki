@@ -84,7 +84,7 @@ These apply the sizing rule beyond the measured range. None of them is measured,
 
 ## Webhooks
 
-Webhooks weren't load-tested on their own. A webhook does the same write as a manual trigger (one run row and one job) after checking the workflow's secret, so its latency should be close to the trigger's, but that's unmeasured. Under the production profile the rate limits bite first: each 60 s window allows 600 accepted hooks per workflow (10 a second on average) and 300 per client address (5 a second), with 429 `rate_limited` past either ([RUNBOOK, Rate limits](Runbook#rate-limits)). The windows are fixed, so a burst can use a whole window's allowance at once. The graded profile has no rate limits.
+Webhooks weren't load-tested on their own. A webhook does the same write as a manual trigger (one run row and one job) after checking the workflow's secret, so its latency should be close to the trigger's, but that's unmeasured. Under the production profile the rate limits bite first: each 60 s window allows 600 accepted hooks per workflow (10 a second on average) and 300 per client address (5 a second), with 429 `rate_limited` past either ([RUNBOOK, Rate limits](Runbook#rate-limits)). The windows are fixed, so a burst can use a whole window's allowance at once. The `graded` profile has no rate limits.
 
 ## Live event streams
 
@@ -113,17 +113,17 @@ With `RELAY_TENANCY=multi` many orgs share the api, the workers, the queue and P
 | Accepted hooks | 600 | Workflow |
 | Hooks from one address | 300 | Client address (an IPv6 /64) |
 | Platform requests | 600 | API key |
-| Platform requests, signed in, multi mode only | 1,200 | Person, across every session and workspace they use (REQ-787) |
+| Platform requests, signed in, multi mode only | 1,200 | Person, across every session and workspace they use |
 
-The signed-in limit is per person, not per org, so an org's total grows with its members (D-2111). Per-org request limits from the plan (REQ-756) are in review.
+The signed-in limit is per person, not per org, so an org's total grows with its members (D-2111). Per-org request limits from the plan are in review.
 
 **Not measured yet.**
 
-- Another org's wait with the fair claim on (REQ-742, in review). The bar is E-034's same-box rows: with it on, B's p95 should be about one claim cycle, not most of A's drain.
-- Per-org admission (REQ-743) and plan enforcement (REQ-752); nothing caps one org's share of the queue today.
-- The cost of restrictive worker policies on every statement (REQ-714 part two). E-031 asks for step p95 to be measured again with the scale benchmark when they land.
+- Another org's wait with the fair claim on (in review). The bar is E-034's same-box rows: with it on, B's p95 should be about one claim cycle, not most of A's drain.
+- Per-org admission and plan enforcement; nothing caps one org's share of the queue today.
+- The cost of restrictive worker policies on every statement. E-031 asks for step p95 to be measured again with the scale benchmark when they land.
 - Throughput with many orgs and workspaces. The claim and checkpoints are the same statements, so E-013's total should hold, but no run has spread the load over more than two tenants.
-- How the api's per-workspace background loops (REQ-715) scale with the number of workspaces: each pass runs one tick per workspace in turn, so a pass lengthens as workspaces are added.
+- How the api's per-workspace background loops scale with the number of workspaces: each pass runs one tick per workspace in turn, so a pass lengthens as workspaces are added.
 - Backup and restore time with many orgs. The two-org drill restored a 538 KB dump in 5.2 s ([RUNBOOK, Backup and restore](Runbook#backup-and-restore)); a larger install's restore time is its dump size, not its org count, and hasn't been timed.
 
 ## Repeating it

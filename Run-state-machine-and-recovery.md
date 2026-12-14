@@ -45,7 +45,7 @@ sequenceDiagram
   W2->>DB: commit step 3 succeeded, replayed = true
 ```
 
-What it proved on core compose ([verification report section 2](Verification-report#2-kill-and-resume-drill-and-duplication-check)):
+What it proved on core compose ([verification report section 2](https://github.com/geopjinfo/relay/blob/main/docs/verification-report.md#2-kill-and-resume-drill-and-duplication-check)):
 
 | Kill | Duplicates | Replays | Resume |
 |---|---|---|---|
@@ -53,4 +53,4 @@ What it proved on core compose ([verification report section 2](Verification-rep
 | `docker kill` with the shipment call in flight | 0 | 1 | reclaimed 19.7 s after the kill |
 | Harness: killed right after each of the 3 side-effect calls | 0 | 1 each | one lease TTL |
 
-`duplication_check.py` exited 0 every time. The same kills ran again on main from a fresh clone on 2026-12-09 with the same outcome: 0 duplicates, and the in-flight kill reclaimed 18.9 s after the kill with 1 replay ([verification report section 12](Verification-report#12-final-deliverable-run-2026-12-09)). Full design: [SAD.md section 9c](https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#9c-side-effect-crash-window-reclaim-the-exactly-once-recovery-approach).
+`duplication_check.py` exited 0 every time. The same kills ran again on main from a fresh clone on 2026-12-09 with the same outcome: 0 duplicates, and the in-flight kill reclaimed 18.9 s after the kill with 1 replay ([verification report section 12](https://github.com/geopjinfo/relay/blob/main/docs/verification-report.md#12-final-deliverable-run-2026-12-09)). Full design: [SAD.md section 9c](https://github.com/geopjinfo/relay/blob/main/docs/architecture/SAD.md#9c-side-effect-crash-window-reclaim-the-exactly-once-recovery-approach).
