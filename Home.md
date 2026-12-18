@@ -75,7 +75,7 @@ The core engine runs fully offline with `docker compose up`. The production prof
 **Open source and free to self-host, plus a free hosted trial**
 
 - **Self-host, free.** Apache-2.0: use it, change it and run it yourself. Runs with Docker Compose on your own servers, on Postgres alone. No licence key and no seat count. [Set it up](Setup).
-- **Hosted trial, free.** Runs the showcase workflows against stand-in services, with nothing to install. Shows an email outage and Recover; the kill drill stays on your own machine. The trial console is at [relay.georgepj.me/console](https://relay.georgepj.me/console/); sign-in is shared on request.
+- **Hosted trial, free.** Runs the showcase workflows against stand-in services, with nothing to install. Shows an email outage and Recover; the kill drill stays on your own machine. The trial console is at [relay.georgepj.me/console](https://relay.georgepj.me/console/): sign up with an email address, behind a Cloudflare Turnstile check, or with Google or GitHub, and you get your own org.
 
 ## How a run moves
 
